@@ -28,8 +28,7 @@ if test -f "${CACHE_DIR}/${AAR_FILE}"; then
     echo "- Downloaded android template version ${VERSION} (cached)"
 else
     echo "- Downloading android template version ${VERSION}..."
-    #wget -P "${CACHE_DIR}" "${GODOT_AAR_URL}/${VERSION}/${AAR_FILE}"
-    wget -P "${CACHE_DIR}" "${GODOT_AAR_URL}/${AAR_FILE}"
+    curl -fL --retry 3 -o "${CACHE_DIR}/${AAR_FILE}" "${GODOT_AAR_URL}/${AAR_FILE}"
 fi
 
 

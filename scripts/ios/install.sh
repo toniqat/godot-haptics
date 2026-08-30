@@ -28,6 +28,6 @@ if test -f "${CACHE_DIR}/${HEADER_FILE}"; then
     echo "- Downloaded godot extracted headers version ${VERSION} (cached)"
 else
     echo "- Downloading godot extracted headers version ${VERSION}..."
-    wget -P "${CACHE_DIR}" "${GODOT_SOURCE_URL}/${HEADER_FILE}"
+    curl -fL --retry 3 -o "${CACHE_DIR}/${HEADER_FILE}" "${GODOT_SOURCE_URL}/${HEADER_FILE}"
 fi
 
