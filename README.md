@@ -6,100 +6,170 @@
   <br>
 </h1>
 
-<h4 align="center">Godot plugin to use Haptics on Android/iOS. Support Godot 3 & 4</a>.</h4>
+<h4 align="center">Godot plugin for native haptics on iOS and Android. Godot 3 &amp; 4.</h4>
 
-<p align="center">
-  <a href="https://github.com/kyoz/godot-haptics/releases">
-    <img src="https://img.shields.io/github/v/tag/kyoz/godot-haptics?label=Version&style=flat-square">
-  </a>
-  <span>&nbsp</span>
-  <a href="https://github.com/kyoz/godot-haptics/actions">
-    <img src="https://img.shields.io/github/actions/workflow/status/kyoz/godot-haptics/release.yml?label=Build&style=flat-square&color=00ad06">
-  </a>
-  <span>&nbsp</span>
-  <a href="https://github.com/kyoz/godot-haptics/releases">
-    <img src="https://img.shields.io/github/downloads/kyoz/godot-haptics/total?style=flat-square&label=Downloads&color=de3f00">
-  </a>
-  <span>&nbsp</span>
-  <img src="https://img.shields.io/github/stars/kyoz/godot-haptics?style=flat-square&color=c99e00">
-  <span>&nbsp</span>
-  <img src="https://img.shields.io/github/license/kyoz/godot-haptics?style=flat-square&color=fc7b03">
-</p>
+> **Fork of [kyoz/godot-haptics](https://github.com/kyoz/godot-haptics)** (MIT © Kyoz).
+> Upstream exposes three effects — `light` / `medium` / `heavy`, all
+> `UIImpactFeedbackGenerator` on iOS. This fork adds the rest of the platform
+> feedback surface: **selection ticks, success / warning / error notifications,
+> the soft and rigid impact styles, variable intensity, and `prepare()`** — plus
+> a GDScript wrapper with a high-level `play(Kind)` API, an `enabled` toggle and
+> a `Input.vibrate_handheld` fallback.
 
 <p align="center">
   <a href="#about">About</a> •
   <a href="#installation">Installation</a> •
   <a href="#usage">Usage</a> •
   <a href="#api">API</a> •
-  <a href="#contribute">Contribute</a> •
-  <a href="https://github.com/kyoz/godot-haptics/releases">Downloads</a> 
+  <a href="#platform-notes">Platform notes</a> •
+  <a href="#contribute">Contribute</a>
 </p>
 
 # About
 
-This plugin help to use haptics on mobile app (Android/iOS). Because the default vibration options of Godot is a bit to strong on some old Android/iOS device since vibration duration does not work on them.
+Godot's built-in `Input.vibrate_handheld()` produces one undifferentiated buzz.
+What a mobile UI actually wants is the platform's own feedback vocabulary — the
+crisp tick when a value changes under your finger, the double-tap that means
+"that worked", the hard knock of a heavy impact. On iOS those come from
+`UIFeedbackGenerator`; on Android from tuned `VibrationEffect` waveforms.
+This plugin exposes both behind one API.
 
-*Notes:* On iPhone, haptics only available on newer modals.
-
-Was build using automation scripts combine with CI/CD to help faster the release progress and well as release hotfix which save some of our times.
-
-Support Godot 3 & 4.
+**iOS is UIKit-only by design.** Everything here lives in UIKit, which the app
+already links, so the plugin adds no framework dependency and cannot fail to
+load on an older iOS. Custom AHAP waveforms would require
+`CoreHaptics.framework` to be weak-linked through the `.gdip`; that is
+deliberately out of scope for now.
 
 # Installation
 
-## Android
-
-Download the [android plugin](https://github.com/kyoz/godot-haptics/releases) (match your Godot version), extract them to `your_project/android/plugins`
-
-Enable `Haptics` plugin in your android export preset
-
-Enable `Vibrate` permission.
-
-*Note*: You must [use gradle build](https://docs.godotengine.org/en/stable/tutorials/export/android_gradle_build.html) for Android to use plugins.
-
 ## iOS
 
-Download the [ios plugin](https://github.com/kyoz/godot-haptics/releases) (match your Godot version), extract them to `ios/plugins`
+Download the iOS plugin from the releases page (match your Godot version) and
+extract it to `your_project/ios/plugins`, then enable `Haptics` in the iOS
+export preset.
 
-Enable `Haptics` plugin in your ios export preset
+## Android
+
+Download the Android plugin (match your Godot version), extract it to
+`your_project/android/plugins`, enable `Haptics` in the Android export preset,
+and enable the `Vibrate` permission.
+
+*Note:* Android requires [gradle build](https://docs.godotengine.org/en/stable/tutorials/export/android_gradle_build.html) to use plugins.
+
+## Autoload
+
+Copy the [autoload script](./autoload) for your Godot version into your project
+and register it as an autoload named `Haptics`. It self-initialises in `_ready()`;
+`init()` remains available and idempotent if you prefer to control when plugins
+come up.
 
 # Usage
 
-You will need to add an `autoload` script to use this plugin more easily.
-
-Download [autoload file](./autoload) to your game (Choose correct Godot version). Add it to your project `autoload` list.
-
-Then you can easily use it anywhere with:
+Two layers. Reach for the high-level one in game code:
 
 ```gdscript
-Haptics.light()
-Haptics.medium()
-Haptics.heavy()
+Haptics.play(Haptics.Kind.SELECT)    # a value changed under the finger
+Haptics.play(Haptics.Kind.MEDIUM)    # a committed action
+Haptics.play(Haptics.Kind.SUCCESS)   # an outcome in the player's favour
+```
 
-Why have to call `init()`. Well, if you don't want to call init, you can change `init()` to `_ready()` on the `autoload` file. But for my experience when using a lots of plugin, init all plugins on `_ready()` is not a good idea. So i let you choose whenever you init the plugin. When showing a loading scene...etc...
+It absorbs the `enabled` toggle, the platform check and the missing-plugin
+fallback, so call sites never branch. Drop to the low-level layer when you want
+an iOS style with no cross-platform meaning, or a custom intensity:
 
-For more detail, see [examples](./example/)
+```gdscript
+Haptics.selection()
+Haptics.rigid()
+Haptics.impact(Haptics.STYLE_HEAVY, 0.4)   # intensity 0..1
+```
+
+Warm the engine a beat before you expect feedback — the first haptic of a
+session is otherwise noticeably late:
+
+```gdscript
+Haptics.prepare()
+```
+
+Let the player turn it off:
+
+```gdscript
+Haptics.enabled = false
+```
+
+Every call is a silent no-op on desktop, so you never need to guard.
+
+For more detail, see [examples](./example/).
 
 # API
 
-## Methods
+## High level
 
 ```gdscript
-void light() # A collision between small, light user interface elements
-void medium() # A collision between moderately sized user interface elements	
-void heavy() # A collision between large, heavy user interface elements
+enum Kind { SELECT, LIGHT, MEDIUM, HEAVY, SOFT, RIGID, SUCCESS, WARNING, ERROR }
+
+void play(kind: int)      # the call game code should use
+var  enabled: bool        # player-facing toggle (persist it yourself)
 ```
+
+## Low level
+
+```gdscript
+# impact — UIImpactFeedbackGenerator / tuned waveforms
+void light()                                  # small, light elements colliding
+void medium()                                 # moderately sized elements
+void heavy()                                  # large, heavy elements
+void soft()                                   # soft and diffuse    (iOS 13+)
+void rigid()                                  # hard and crisp      (iOS 13+)
+void impact(style: int, intensity: float)     # intensity 0..1      (iOS 13+ / Android 8+)
+
+# selection — UISelectionFeedbackGenerator / EFFECT_TICK
+void selection()
+
+# notification — UINotificationFeedbackGenerator / tuned waveforms
+void notify_success()
+void notify_warning()
+void notify_error()
+
+# capability
+bool is_supported()            # device can produce haptics
+bool has_plugin()              # native plugin is loaded at all
+void prepare()                 # warm the Taptic Engine (no-op on Android)
+```
+
+Style constants (`STYLE_LIGHT` … `STYLE_RIGID`) are plain ints shared by both
+platforms, so one number selects a `UIImpactFeedbackStyle` on iOS and a
+waveform on Android.
+
+# Platform notes
+
+**iOS.** `soft`, `rigid` and `impact()` intensity need iOS 13; on older
+versions they degrade to the nearest fixed-strength style rather than going
+silent. Generators are cached and pre-warmed, which is what makes `prepare()`
+meaningful — allocating a fresh generator per call (as upstream did) throws
+away the warm-up every time. All calls are marshalled to the main thread.
+`is_supported()` is a heuristic: UIKit exposes no public "does this device have
+a Taptic Engine" query, and the accurate one (`CHHapticEngine`) would drag in
+CoreHaptics. Calls on hardware without a Taptic Engine are silent no-ops, so
+use `is_supported()` to decide whether to *offer* a haptics setting, not to
+gate calls.
+
+**Android.** Amplitude control needs API 26; `selection()` uses the platform's
+own `EFFECT_TICK` on API 29+ and a hand-rolled waveform below that. Impact and
+notification waveforms are adapted from
+[Capacitor's haptics plugin](https://github.com/ionic-team/capacitor-plugins).
+`prepare()` is a no-op — nothing to warm.
+
+**Fallback.** With the autoload installed but the native plugin missing, calls
+fall back to `Input.vibrate_handheld()` and warn once. That exists so a
+misconfigured build still feels like something, not so it can pass for the real
+thing.
 
 # Contribute
 
-I want to help contribute to Godot community so i create these plugins. I've prepared almost everything to help the development and release progress faster and easier.
-
-Only one command and you'll build, release this plugin. Read [DEVELOP.md](./DEVELOP.md) for more information.
-
-If you found bug of the plugin, please open issues.
-
-If you have time to fix bugs or improve the plugins. Please open PR, it's always welcome.
+Build and release are automated — see [DEVELOP.md](./DEVELOP.md).
+Push a tag and CI builds both platforms on their own runners.
 
 # License
 
-MIT © [Kyoz](mailto:banminkyoz@gmail.com)
+MIT © [Kyoz](mailto:banminkyoz@gmail.com) — original work.
+Fork modifications under the same license.
