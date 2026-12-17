@@ -124,7 +124,8 @@ On mobile `rumble()` maps to the plugin's `impact(style, intensity)`, style pick
 - Stop every pad on `NOTIFICATION_APPLICATION_FOCUS_OUT`, on `NOTIFICATION_PAUSED` when the autoload does not
   process while paused, and on `_exit_tree`.
 - Never pass duration 0 (infinite in Godot); clamp to at least 1 ms and at most a cap (2 s).
-- `is_supported()` on desktop = a pad is connected. Godot has no "this pad has motors" query.
+- `is_supported()` on desktop = a pad is connected. Godot 4.5 has no "this pad has motors" query; engines with
+  `Input.has_joy_vibration` are asked, so a pad without motors does not count there.
 
 ### Size
 
@@ -163,7 +164,7 @@ not started.
 |---|---|---|
 | Trigger rumble (Xbox impulse triggers, DualSense) | SDL3 has `SDL_RumbleGamepadTriggers`; Godot does not expose it | GDExtension linking SDL3, or an engine PR |
 | DualSense adaptive triggers / HD haptics | Not in SDL's portable API | Platform-specific native code |
-| Custom iOS waveforms (AHAP), accurate `is_supported()` | Needs CoreHaptics | Weak-link `CoreHaptics.framework` through the `.gdip` (a strong link crashes at launch on iOS 12) |
+| Custom iOS waveforms (AHAP), accurate `is_supported()` | Needs CoreHaptics | Weak-link `CoreHaptics.framework` (a strong link crashes at launch on iOS 12). As built: compiled for iOS 10 so every reference is weak, and kept **out** of the `.gdip`, which would list it as required |
 
 ## 7. Test matrix
 
@@ -181,7 +182,8 @@ focus loss stops rumble, unplugging mid-rumble is clean.
 Known risks to confirm: DualSense over Bluetooth has reduced features in some stacks; Steam Input (when on) presents
 pads as XInput, so rumble goes through Steam; `start_joy_vibration` for a pad on Android / iOS was not verified.
 
-Added by section 5 / 6, nothing of which has run on a device yet:
+Added by section 5 / 6. Checked headless on Godot 4.5 (Windows): the scripts compile, the example runs, the
+extension loads and starts SDL, and step / AHAP conversion is right. Nothing has run on a device or with a pad yet:
 
 | Area | Check |
 |---|---|
