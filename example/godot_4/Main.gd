@@ -62,6 +62,17 @@ func _ready() -> void:
 	_button(box, "Long rumble then Stop (2 s cap)", func(): Haptics.rumble(0.3, 0.6, 5000))
 	_button(box, "Stop", func(): Haptics.stop())
 
+	_section(box, "Trigger rumble (Xbox One / Series)")
+	_button(box, "Right trigger kick", func(): Haptics.rumble_triggers(0.0, 1.0, 120))
+	_button(box, "Both triggers, 1 s", func(): Haptics.rumble_triggers(0.6, 0.6, 1000))
+	_button(box, "Recoil: body + right trigger", func():
+		Haptics.rumble_steps([[0.2, 0.5, 60, 0.0, 1.0], 40, [0.0, 0.2, 40, 0.0, 0.4]]))
+	_button(box, "Print what HapticsTriggers sees", func():
+		if Engine.has_singleton("HapticsTriggers"):
+			print(Engine.get_singleton("HapticsTriggers").get_gamepads())
+		else:
+			print("HapticsTriggers extension not loaded"))
+
 	_section(box, "play_ahap (iOS 13+ phone body)")
 	_button(box, "AHAP: rising buzz then tap", func():
 		if not Haptics.play_ahap(_AHAP_RISE):
@@ -86,9 +97,10 @@ func _process(_delta: float) -> void:
 	if pad >= 0:
 		pad_text = "%d (%s)" % [pad, Input.get_joy_name(pad)]
 	var route_text: String = ["NONE (use a pad to press the buttons)", "PAD", "BODY"][Haptics.route()]
-	_status.text = "OS: %s\nRoute: %s\nPad: %s\nConnected pads: %s\nSupported: %s, plugin: %s, CoreHaptics: %s\n%s" % [
+	_status.text = "OS: %s\nRoute: %s\nPad: %s\nConnected pads: %s\nSupported: %s, plugin: %s, CoreHaptics: %s\nTrigger rumble: %s (extension: %s)\n%s" % [
 		OS.get_name(), route_text, pad_text, Input.get_connected_joypads(),
-		Haptics.is_supported(), Haptics.has_plugin(), Haptics.has_core_haptics(), _flash,
+		Haptics.is_supported(), Haptics.has_plugin(), Haptics.has_core_haptics(),
+		Haptics.has_trigger_rumble(), Engine.has_singleton("HapticsTriggers"), _flash,
 	]
 
 

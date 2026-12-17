@@ -4,3 +4,9 @@
 .sconsign.dblite
 # Built AARs copied in by scripts/android/build.sh
 example/*/addons/Haptics/bin/
+
+# GDExtension build output
+gdextension/build/
+gdextension/build*.log
+gdextension/addon/HapticsTriggers/bin/
+example/*/addons/HapticsTriggers/bin/

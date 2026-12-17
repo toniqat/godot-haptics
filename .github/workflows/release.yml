@@ -45,6 +45,40 @@ jobs:
           retention-days: 4
           if-no-files-found: error
 
+  build-triggers:
+    name: Building trigger rumble GDExtension (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Build
+        shell: bash
+        run: |
+          cmake -S gdextension -B gdextension/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build gdextension/build --config Release --parallel
+
+      - name: Stage addon
+        shell: bash
+        run: |
+          mkdir -p stage/addons
+          cp -r gdextension/addon/HapticsTriggers stage/addons/
+          ls -R stage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haptics-triggers-${{ runner.os }}
+          path: stage
+          retention-days: 4
+          if-no-files-found: error
+
   build-ios:
     name: Building for iOS
     runs-on: "macos-latest"

@@ -19,8 +19,10 @@ extends Node
 ## Until the first input arrives, desktop uses the first connected pad.
 ##
 ## Desktop pad rumble needs Godot 4.5+ (SDL3 joypads). On older 4.x it works
-## only where the engine's own joypad driver supports rumble. Calls with nowhere
-## to go are silent no-ops, so you never need to guard.
+## only where the engine's own joypad driver supports rumble. Trigger rumble
+## (Xbox impulse triggers) needs the optional HapticsTriggers GDExtension, or an
+## engine with Input.start_joy_trigger_vibration. Calls with nowhere to go are
+## silent no-ops, so you never need to guard.
 
 # Mirrors HapticsImpactStyle in ios/plugin/haptics/haptics.h and
 # HapticsImpactType.fromStyle on Android. Same int, either platform.
@@ -61,8 +63,9 @@ var pad_intensity: float = 1.0:
 ## multiplayer menus where any player may be holding the active pad.
 var rumble_all_pads: bool = false
 
-# Pad steps are [weak 0..1, strong 0..1, ms]; a bare number is a rest of that
-# many ms. Starting values from docs/HAPTICS_ROADMAP.md, to be tuned on hardware.
+# Pad steps are [weak 0..1, strong 0..1, ms] or, with the trigger motors,
+# [weak, strong, ms, left_trigger, right_trigger]; a bare number is a rest of
+# that many ms. Starting values from docs/HAPTICS_ROADMAP.md, to be tuned on hardware.
 const _PAD_PATTERNS := {
 	Kind.SELECT: [[0.25, 0.0, 25]],
 	Kind.LIGHT: [[0.4, 0.0, 40]],
@@ -120,6 +123,13 @@ var _ahap: bool = false
 # A native body pattern (AHAP or Android waveform) may still be playing, so
 # stop() has something to cancel.
 var _body_pattern: bool = false
+# Trigger rumble. The engine drives it itself when it has
+# Input.start_joy_trigger_vibration (docs/engine-pr); otherwise the
+# HapticsTriggers GDExtension does, for the pads it can match.
+var _engine_triggers: bool = false
+var _ext: Object = null
+# device -> bool: every motor of this pad goes through the extension.
+var _ext_pads := {}
 var _warned: bool = false
 var _focused: bool = true
 var _source: int = _Source.NONE
@@ -164,6 +174,11 @@ func init() -> void:
 		_plugin = Engine.get_singleton("Haptics")
 	_ahap = (os_name == "iOS" and _plugin != null
 		and _plugin.has_method("has_core_haptics") and _plugin.has_core_haptics())
+	_engine_triggers = Input.has_method("start_joy_trigger_vibration")
+	# Not touched until a pad needs it, so a project that never rumbles never
+	# starts the extension's SDL.
+	if not _mobile and not _engine_triggers and _ext == null and Engine.has_singleton("HapticsTriggers"):
+		_ext = Engine.get_singleton("HapticsTriggers")
 	if _pad < 0:
 		var pads := Input.get_connected_joypads()
 		if not pads.is_empty():
@@ -179,7 +194,22 @@ func init() -> void:
 func is_supported() -> bool:
 	if _plugin != null and _plugin.is_supported():
 		return true
-	return not Input.get_connected_joypads().is_empty()
+	for device in Input.get_connected_joypads():
+		# Engines with Input.has_joy_vibration can tell a pad without motors.
+		if not Input.has_method("has_joy_vibration") or Input.call("has_joy_vibration", device):
+			return true
+	return false
+
+
+## True when the pad (default: the one feedback goes to) has motors in its
+## triggers that this autoload can drive. See rumble_triggers().
+func has_trigger_rumble(device: int = -1) -> bool:
+	var target := _pad if device < 0 else device
+	if target < 0:
+		return false
+	if _engine_triggers:
+		return Input.call("has_joy_trigger_vibration", target)
+	return _uses_ext(target)
 
 
 ## True when the native plugin is loaded at all, whatever the hardware reports.
@@ -289,11 +319,23 @@ func rumble(weak: float, strong: float, ms: int) -> void:
 	rumble_steps([[weak, strong, ms]])
 
 
-## A custom sequence: each step is [weak, strong, ms], and a bare number (or a
-## step with both motors at 0) is a rest of that many ms. Replaces whatever is
-## playing on the same target.
+## The motors in the triggers (Xbox One / Series impulse triggers), 0..1 each,
+## for ms milliseconds. Routed like play(); a no-op where there are none (see
+## has_trigger_rumble()). Replaces whatever is playing on the pad, main motors
+## included: combine both in one rumble_steps() step instead.
+func rumble_triggers(left: float, right: float, ms: int) -> void:
+	if route() == Route.PAD:
+		rumble_steps([[0.0, 0.0, ms, left, right]])
+
+
+## A custom sequence: each step is [weak, strong, ms] or
+## [weak, strong, ms, left_trigger, right_trigger], and a bare number (or a step
+## with every motor at 0) is a rest of that many ms. Trigger values are ignored
+## where there are no trigger motors. Replaces whatever is playing on the same
+## target.
 ##
 ##   Haptics.rumble_steps([[0.3, 0.3, 40], 50, [0.4, 1.0, 120]])
+##   Haptics.rumble_steps([[0.0, 0.2, 80, 0.0, 1.0]])   # right trigger kick
 func rumble_steps(steps: Array) -> void:
 	if not enabled:
 		return
@@ -337,6 +379,11 @@ func stop() -> void:
 	if _body_pattern and _plugin != null:
 		_plugin.stop_patterns()
 	_body_pattern = false
+	if _ext != null:
+		_ext.stop_all()
+	for device in Input.get_connected_joypads():
+		if _engine_triggers:
+			Input.call("stop_joy_trigger_vibration", device)
 	for device in Input.get_connected_joypads():
 		Input.stop_joy_vibration(device)
 
@@ -369,6 +416,7 @@ func _use_pad(device: int) -> void:
 
 
 func _on_joy_connection_changed(device: int, connected: bool) -> void:
+	_ext_pads.erase(device)
 	if connected:
 		if _pad < 0:
 			_pad = device
@@ -396,22 +444,25 @@ func _pad_play(steps: Array, scale: float) -> void:
 		_start_sequence(_pad, normalised)
 
 
-# Turns the public step format into [weak, strong, ms] triples, clamped and
-# scaled. Malformed steps are skipped with a warning rather than raising.
+# Turns the public step format into [weak, strong, ms, left, right], clamped
+# and scaled. Malformed steps are skipped with a warning rather than raising.
 func _normalise(steps: Array, scale: float) -> Array:
 	var out := []
 	var s := clampf(scale, 0.0, 1.0)
 	for step in steps:
 		if step is int or step is float:
-			out.append([0.0, 0.0, clampi(int(step), _MIN_MS, _MAX_MS)])
-		elif step is Array and step.size() == 3:
+			out.append([0.0, 0.0, clampi(int(step), _MIN_MS, _MAX_MS), 0.0, 0.0])
+		elif step is Array and (step.size() == 3 or step.size() == 5):
+			var triggers: bool = step.size() == 5
 			out.append([
 				clampf(float(step[0]), 0.0, 1.0) * s,
 				clampf(float(step[1]), 0.0, 1.0) * s,
 				clampi(int(step[2]), _MIN_MS, _MAX_MS),
+				clampf(float(step[3]), 0.0, 1.0) * s if triggers else 0.0,
+				clampf(float(step[4]), 0.0, 1.0) * s if triggers else 0.0,
 			])
 		else:
-			push_warning("[Haptics] Skipping malformed step %s: expected [weak, strong, ms] or a rest in ms." % [step])
+			push_warning("[Haptics] Skipping malformed step %s: expected [weak, strong, ms], [weak, strong, ms, left, right] or a rest in ms." % [step])
 	return out
 
 
@@ -426,6 +477,8 @@ func _start_sequence(target: int, steps: Array) -> void:
 
 
 func _process(delta: float) -> void:
+	if _ext != null:
+		_ext.update()
 	for target in _sequences.keys():
 		var seq: Dictionary = _sequences[target]
 		var steps: Array = seq["steps"]
@@ -437,8 +490,12 @@ func _process(delta: float) -> void:
 				seq["left"] += steps[seq["i"]][2] / 1000.0
 				advanced = true
 		if seq["i"] >= steps.size():
-			# The last pulse carries its own duration, so nothing to stop.
+			# The last pulse carries its own duration, so nothing to stop,
+			# except on the extension, whose SDL ends effects only when
+			# updated, which stops with this sequence.
 			_sequences.erase(target)
+			if target != _BODY and _uses_ext(target):
+				_ext.stop(target)
 		elif advanced:
 			_apply_step(target, steps[seq["i"]])
 	if _sequences.is_empty():
@@ -455,10 +512,33 @@ func _apply_step(target: int, step: Array) -> void:
 		return
 	weak *= pad_intensity
 	strong *= pad_intensity
+	var left: float = step[3] * pad_intensity
+	var right: float = step[4] * pad_intensity
+	if _uses_ext(target):
+		if weak <= 0.0 and strong <= 0.0 and left <= 0.0 and right <= 0.0:
+			_ext.stop(target)
+		else:
+			_ext.rumble(target, weak, strong, left, right, ms)
+		return
 	if weak <= 0.0 and strong <= 0.0:
 		Input.stop_joy_vibration(target)
 	else:
 		Input.start_joy_vibration(target, weak, strong, ms / 1000.0)
+	if _engine_triggers and Input.call("has_joy_trigger_vibration", target):
+		if left <= 0.0 and right <= 0.0:
+			Input.call("stop_joy_trigger_vibration", target)
+		else:
+			Input.call("start_joy_trigger_vibration", target, left, right, ms / 1000.0)
+
+
+# True when this pad's motors go through the HapticsTriggers extension: it has
+# trigger motors there. Cached per pad until it reconnects.
+func _uses_ext(device: int) -> bool:
+	if _ext == null or device < 0:
+		return false
+	if not _ext_pads.has(device):
+		_ext_pads[device] = _ext.is_available() and _ext.has_trigger_rumble(device)
+	return _ext_pads[device]
 
 
 # --- phone body ---------------------------------------------------------------

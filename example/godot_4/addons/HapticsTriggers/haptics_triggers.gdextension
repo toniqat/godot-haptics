@@ -1,0 +1,13 @@
+; Trigger rumble for desktop Godot 4.5+. See gdextension/README.md in the
+; haptics plugin repository. The Haptics autoload picks it up on its own.
+
+[configuration]
+
+entry_symbol = "haptics_triggers_library_init"
+compatibility_minimum = "4.5"
+reloadable = false
+
+[libraries]
+
+windows.x86_64 = "bin/libhaptics_triggers.windows.x86_64.dll"
+macos = "bin/libhaptics_triggers.macos.universal.dylib"

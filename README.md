@@ -167,7 +167,9 @@ void prepare()                 # warm the Taptic Engine (no-op on Android)
 
 # gamepad / raw motors (Godot 4 only)
 void rumble(weak: float, strong: float, ms: int)   # one pulse, routed like play()
-void rumble_steps(steps: Array)                    # [[weak, strong, ms], rest_ms, ...]
+void rumble_steps(steps: Array)                    # [[weak, strong, ms(, left, right)], rest_ms, ...]
+void rumble_triggers(left: float, right: float, ms: int)  # trigger motors (HapticsTriggers extension)
+bool has_trigger_rumble(device: int = -1)          # the pad has trigger motors we can drive
 void stop()                                        # stop every pad, drop sequences
 int  route()                                       # Route.NONE / PAD / BODY
 int  get_pad()                                     # device id of the target pad, -1 if none
@@ -228,8 +230,23 @@ leaves the tree. A pulse is clamped to 1 ms .. 2 s (Godot reads 0 as infinite).
 The autoload processes while the tree is paused, so pause menus keep feedback.
 A disconnected pad is dropped and the next connected one takes over.
 
-**Capability.** `is_supported()` is true when a pad is connected. Godot cannot
-tell whether a pad has motors, so a pad without them counts too.
+**Capability.** `is_supported()` is true when a pad is connected. On engines
+with `Input.has_joy_vibration` a pad without motors does not count; on older
+ones it does.
+
+**Trigger rumble.** The motors in the triggers of Xbox One / Series pads:
+
+```gdscript
+Haptics.rumble_triggers(0.0, 1.0, 120)                  # left, right 0..1, ms
+Haptics.rumble_steps([[0.2, 0.5, 60, 0.0, 1.0], 40])    # [weak, strong, ms, left, right]
+Haptics.has_trigger_rumble()
+```
+
+Godot has no API for them, so this needs the optional
+[HapticsTriggers GDExtension](./gdextension) (Windows and macOS, copy it to
+`res://addons/HapticsTriggers/`). Without it, trigger values are ignored. An
+engine with `Input.start_joy_trigger_vibration` (draft in
+[docs/engine-pr](./docs/engine-pr)) is used instead when present.
 
 **Godot 3** stays mobile only: no SDL3 there, and desktop rumble on Windows is
 XInput only.

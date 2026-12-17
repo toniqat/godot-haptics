@@ -31,11 +31,13 @@ Just install [requirements](#requirements) tools and make sure it work. The rest
 ```
 .
 └── root/
-    ├── android/        - Android plugin
+    ├── android/        - Android plugin (v1 + v2 builds, android/addon = v2 editor addon)
     ├── ios/            - iOS plugin
+    ├── gdextension/    - HapticsTriggers: desktop trigger rumble (CMake, see its README)
     ├── autoload/       - Autoload file to load Singleton plugin
     ├── scripts/        - Scripts to install, build, release for Android/iOS
     ├── example/        - Example of how to use the plugin
+    ├── docs/           - Roadmap, engine PR draft (docs/engine-pr)
     ├── .cache/         - Cache folder to download building templates, headers
     ├── .release/       - When release a plugin, it will be here
     └── build.env       - Plugin build enviroment

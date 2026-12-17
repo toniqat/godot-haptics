@@ -1,0 +1,209 @@
+diff --git a/core/input/input.cpp b/core/input/input.cpp
+index c314d2c..853d7a6 100644
+--- a/core/input/input.cpp
++++ b/core/input/input.cpp
+@@ -161,6 +161,9 @@ void Input::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("has_joy_vibration", "device"), &Input::has_joy_vibration);
+ 	ClassDB::bind_method(D_METHOD("start_joy_vibration", "device", "weak_magnitude", "strong_magnitude", "duration"), &Input::start_joy_vibration, DEFVAL(0));
+ 	ClassDB::bind_method(D_METHOD("stop_joy_vibration", "device"), &Input::stop_joy_vibration);
++	ClassDB::bind_method(D_METHOD("has_joy_trigger_vibration", "device"), &Input::has_joy_trigger_vibration);
++	ClassDB::bind_method(D_METHOD("start_joy_trigger_vibration", "device", "left_magnitude", "right_magnitude", "duration"), &Input::start_joy_trigger_vibration, DEFVAL(0));
++	ClassDB::bind_method(D_METHOD("stop_joy_trigger_vibration", "device"), &Input::stop_joy_trigger_vibration);
+ 	ClassDB::bind_method(D_METHOD("vibrate_handheld", "duration_ms", "amplitude"), &Input::vibrate_handheld, DEFVAL(500), DEFVAL(-1.0));
+ 	ClassDB::bind_method(D_METHOD("set_ignore_joypad_on_unfocused_application", "enable"), &Input::set_ignore_joypad_on_unfocused_application);
+ 	ClassDB::bind_method(D_METHOD("is_ignoring_joypad_on_unfocused_application"), &Input::is_ignoring_joypad_on_unfocused_application);
+@@ -1417,6 +1420,37 @@ void Input::stop_joy_vibration(int p_device) {
+ 	joy_vibration[p_device] = vibration;
+ }
+ 
++bool Input::has_joy_trigger_vibration(int p_device) const {
++	_THREAD_SAFE_METHOD_
++	const Joypad *joypad = joy_names.getptr(p_device);
++	return joypad != nullptr && joypad->has_trigger_vibration;
++}
++
++void Input::start_joy_trigger_vibration(int p_device, float p_left_magnitude, float p_right_magnitude, float p_duration) {
++	_THREAD_SAFE_METHOD_
++
++	if (_should_ignore_joypad_events()) {
++		return;
++	}
++	if (p_left_magnitude < 0.f || p_left_magnitude > 1.f || p_right_magnitude < 0.f || p_right_magnitude > 1.f || p_duration < 0.f) {
++		return;
++	}
++	Joypad *joypad = joy_names.getptr(p_device);
++	if (!joypad || !joypad->has_trigger_vibration || joypad->features == nullptr) {
++		return;
++	}
++	joypad->features->start_joy_trigger_vibration(p_left_magnitude, p_right_magnitude, p_duration);
++}
++
++void Input::stop_joy_trigger_vibration(int p_device) {
++	_THREAD_SAFE_METHOD_
++	Joypad *joypad = joy_names.getptr(p_device);
++	if (!joypad || !joypad->has_trigger_vibration || joypad->features == nullptr) {
++		return;
++	}
++	joypad->features->start_joy_trigger_vibration(0.f, 0.f, 0.f);
++}
++
+ void Input::vibrate_handheld(int p_duration_ms, float p_amplitude) {
+ 	OS::get_singleton()->vibrate_handheld(p_duration_ms, p_amplitude);
+ }
+@@ -1726,6 +1760,7 @@ void Input::release_pressed_events() {
+ 
+ 		for (int device : get_connected_joypads()) {
+ 			stop_joy_vibration(device);
++			stop_joy_trigger_vibration(device);
+ 
+ 			TouchpadInfo &touch = joy_touch[device];
+ 			touch.finger_info.clear();
+@@ -2003,6 +2038,9 @@ void Input::_update_joypad_features(int p_device) {
+ 	if (joypad->features->has_joy_vibration()) {
+ 		joypad->has_vibration = true;
+ 	}
++	if (joypad->features->has_joy_trigger_vibration()) {
++		joypad->has_trigger_vibration = true;
++	}
+ 	if (joypad->features->has_joy_light()) {
+ 		joypad->has_light = true;
+ 	}
+diff --git a/core/input/input.h b/core/input/input.h
+index 71d50f9..ea9095a 100644
+--- a/core/input/input.h
++++ b/core/input/input.h
+@@ -94,6 +94,10 @@ public:
+ 
+ 		virtual bool has_joy_vibration() const { return false; }
+ 
++		virtual bool has_joy_trigger_vibration() const { return false; }
++		// p_duration in seconds, 0 for as long as possible. Magnitudes of 0 stop the effect.
++		virtual void start_joy_trigger_vibration(float p_left_magnitude, float p_right_magnitude, float p_duration) {}
++
+ 		virtual bool has_joy_light() const { return false; }
+ 		virtual void set_joy_light(const Color &p_color) {}
+ 
+@@ -238,6 +242,7 @@ private:
+ 		Dictionary info;
+ 		bool has_light = false;
+ 		bool has_vibration = false;
++		bool has_trigger_vibration = false;
+ 		Input::JoypadFeatures *features = nullptr;
+ 	};
+ 
+@@ -459,6 +464,10 @@ public:
+ 
+ 	void start_joy_vibration(int p_device, float p_weak_magnitude, float p_strong_magnitude, float p_duration = 0);
+ 	void stop_joy_vibration(int p_device);
++
++	bool has_joy_trigger_vibration(int p_device) const;
++	void start_joy_trigger_vibration(int p_device, float p_left_magnitude, float p_right_magnitude, float p_duration = 0);
++	void stop_joy_trigger_vibration(int p_device);
+ 	void vibrate_handheld(int p_duration_ms = 500, float p_amplitude = -1.0);
+ 
+ 	void set_ignore_joypad_on_unfocused_application(bool p_ignore);
+diff --git a/doc/classes/Input.xml b/doc/classes/Input.xml
+index 67ad4de..63b1823 100644
+--- a/doc/classes/Input.xml
++++ b/doc/classes/Input.xml
+@@ -351,6 +351,14 @@
+ 				[b]Note:[/b] This feature is only supported on Windows, Linux, macOS, and iOS.
+ 			</description>
+ 		</method>
++		<method name="has_joy_trigger_vibration" qualifiers="const">
++			<return type="bool" />
++			<param index="0" name="device" type="int" />
++			<description>
++				Returns [code]true[/code] if the joypad has rumble motors in its triggers, such as the impulse triggers of Xbox One and Xbox Series X/S controllers. See also [method start_joy_trigger_vibration].
++				[b]Note:[/b] Depends on the platform's controller backend. On Windows, trigger rumble needs Windows.Gaming.Input. On Linux, only controllers driven through SDL's HIDAPI drivers support it.
++			</description>
++		</method>
+ 		<method name="has_joy_vibration" qualifiers="const">
+ 			<return type="bool" />
+ 			<param index="0" name="device" type="int" />
+@@ -853,6 +861,19 @@
+ 				[b]Note:[/b] This feature is only supported on Windows, Linux, macOS, and iOS.
+ 			</description>
+ 		</method>
++		<method name="start_joy_trigger_vibration">
++			<return type="void" />
++			<param index="0" name="device" type="int" />
++			<param index="1" name="left_magnitude" type="float" />
++			<param index="2" name="right_magnitude" type="float" />
++			<param index="3" name="duration" type="float" default="0" />
++			<description>
++				Starts vibrating the motors in the joypad's triggers. Does nothing if [method has_joy_trigger_vibration] is [code]false[/code]. Independent of [method start_joy_vibration]: both can play at once.
++				[param left_magnitude] and [param right_magnitude] are the strengths of the left and right trigger motors (between [code]0.0[/code] and [code]1.0[/code]).
++				[param duration] is the duration of the effect in seconds (a duration of [code]0.0[/code] will try to play the vibration as long as possible, which is about 65 seconds).
++				The vibration can be stopped early by calling [method stop_joy_trigger_vibration].
++			</description>
++		</method>
+ 		<method name="start_joy_vibration">
+ 			<return type="void" />
+ 			<param index="0" name="device" type="int" />
+@@ -879,6 +900,13 @@
+ 				[b]Note:[/b] This feature is only supported on Windows, Linux, macOS, and iOS.
+ 			</description>
+ 		</method>
++		<method name="stop_joy_trigger_vibration">
++			<return type="void" />
++			<param index="0" name="device" type="int" />
++			<description>
++				Stops the vibration started with [method start_joy_trigger_vibration].
++			</description>
++		</method>
+ 		<method name="stop_joy_vibration">
+ 			<return type="void" />
+ 			<param index="0" name="device" type="int" />
+diff --git a/drivers/sdl/joypad_sdl.cpp b/drivers/sdl/joypad_sdl.cpp
+index 44dfc8f..6a58479 100644
+--- a/drivers/sdl/joypad_sdl.cpp
++++ b/drivers/sdl/joypad_sdl.cpp
+@@ -164,6 +164,7 @@ void JoypadSDL::process_events() {
+ 				joypads[joy_id].attached = true;
+ 				joypads[joy_id].sdl_instance_idx = sdl_event.jdevice.which;
+ 				joypads[joy_id].supports_force_feedback = SDL_GetBooleanProperty(propertiesID, SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false);
++				joypads[joy_id].supports_trigger_rumble = SDL_GetBooleanProperty(propertiesID, SDL_PROP_JOYSTICK_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
+ 				joypads[joy_id].guid = StringName(String(guid));
+ 				joypads[joy_id].supports_motion_sensors = SDL_GamepadHasSensor(gamepad, SDL_SENSOR_ACCEL) || SDL_GamepadHasSensor(gamepad, SDL_SENSOR_GYRO);
+ 
+@@ -358,6 +359,17 @@ bool JoypadSDL::Joypad::has_joy_vibration() const {
+ 	return supports_force_feedback;
+ }
+ 
++bool JoypadSDL::Joypad::has_joy_trigger_vibration() const {
++	return supports_trigger_rumble;
++}
++
++void JoypadSDL::Joypad::start_joy_trigger_vibration(float p_left_magnitude, float p_right_magnitude, float p_duration) {
++	// Unlike the main motors, trigger rumble is applied immediately: SDL itself
++	// stops the effect when the duration runs out (in SDL_UpdateJoysticks).
++	Uint32 duration_ms = p_duration == 0.0f ? 0xFFFF : (Uint32)(p_duration * 1000); // 0xFFFF is SDL_MAX_RUMBLE_DURATION_MS.
++	SDL_RumbleJoystickTriggers(get_sdl_joystick(), p_left_magnitude * UINT16_MAX, p_right_magnitude * UINT16_MAX, duration_ms);
++}
++
+ int JoypadSDL::Joypad::get_joy_num_touchpads() const {
+ 	return SDL_GetNumGamepadTouchpads(get_sdl_gamepad());
+ }
+diff --git a/drivers/sdl/joypad_sdl.h b/drivers/sdl/joypad_sdl.h
+index cbd6513..e45fbf2 100644
+--- a/drivers/sdl/joypad_sdl.h
++++ b/drivers/sdl/joypad_sdl.h
+@@ -52,6 +52,7 @@ private:
+ 		SDL_JoystickID sdl_instance_idx;
+ 
+ 		bool supports_force_feedback = false;
++		bool supports_trigger_rumble = false;
+ 		bool supports_motion_sensors = false;
+ 		uint64_t ff_effect_timestamp = 0;
+ 
+@@ -63,6 +64,9 @@ private:
+ 
+ 		virtual bool has_joy_vibration() const override;
+ 
++		virtual bool has_joy_trigger_vibration() const override;
++		virtual void start_joy_trigger_vibration(float p_left_magnitude, float p_right_magnitude, float p_duration) override;
++
+ 		virtual int get_joy_num_touchpads() const override;
+ 
+ 		SDL_Joystick *get_sdl_joystick() const;
