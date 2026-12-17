@@ -10,3 +10,6 @@ gdextension/build/
 gdextension/build*.log
 gdextension/addon/HapticsTriggers/bin/
 example/*/addons/HapticsTriggers/bin/
+
+# Editor settings
+.vscode/
