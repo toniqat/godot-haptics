@@ -6,7 +6,7 @@
   <br>
 </h1>
 
-<h4 align="center">Godot plugin for native haptics on iOS and Android. Godot 3 &amp; 4.</h4>
+<h4 align="center">Godot plugin for native haptics on iOS and Android, and gamepad rumble on every platform (Godot 4.5+). Godot 3 &amp; 4.</h4>
 
 > **Fork of [kyoz/godot-haptics](https://github.com/kyoz/godot-haptics)** (MIT © Kyoz).
 > Upstream exposes three effects — `light` / `medium` / `heavy`, all
@@ -21,6 +21,7 @@
   <a href="#installation">Installation</a> •
   <a href="#usage">Usage</a> •
   <a href="#api">API</a> •
+  <a href="#gamepads-and-desktop">Gamepads</a> •
   <a href="#platform-notes">Platform notes</a> •
   <a href="#contribute">Contribute</a>
 </p>
@@ -96,7 +97,17 @@ Let the player turn it off:
 Haptics.enabled = false
 ```
 
-Every call is a silent no-op on desktop, so you never need to guard.
+On desktop, and on a phone with a pad in the player's hands, the same calls
+rumble the gamepad instead (Godot 4 only, see [Gamepads](#gamepads-and-desktop)).
+Calls with nowhere to go are silent no-ops, so you never need to guard.
+
+For gameplay feel (hit taken, parry, heavy landing) drive the motors directly:
+
+```gdscript
+Haptics.rumble(0.4, 1.0, 120)                               # weak, strong 0..1, ms
+Haptics.rumble_steps([[0.3, 0.3, 40], 50, [0.4, 1.0, 120]]) # a bare number is a rest
+Haptics.stop()
+```
 
 For more detail, see [examples](./example/).
 
@@ -107,8 +118,12 @@ For more detail, see [examples](./example/).
 ```gdscript
 enum Kind { SELECT, LIGHT, MEDIUM, HEAVY, SOFT, RIGID, SUCCESS, WARNING, ERROR }
 
-void play(kind: int)      # the call game code should use
-var  enabled: bool        # player-facing toggle (persist it yourself)
+void play(kind: int)          # the call game code should use
+var  enabled: bool            # player-facing toggle (persist it yourself)
+
+# Godot 4 only
+var  pad_intensity: float     # 0..1, scales both pad motors (persist it yourself)
+var  rumble_all_pads: bool    # rumble every connected pad, not just the last used
 ```
 
 ## Low level
@@ -134,11 +149,54 @@ void notify_error()
 bool is_supported()            # device can produce haptics
 bool has_plugin()              # native plugin is loaded at all
 void prepare()                 # warm the Taptic Engine (no-op on Android)
+
+# gamepad / raw motors (Godot 4 only)
+void rumble(weak: float, strong: float, ms: int)   # one pulse, routed like play()
+void rumble_steps(steps: Array)                    # [[weak, strong, ms], rest_ms, ...]
+void stop()                                        # stop every pad, drop sequences
+int  route()                                       # Route.NONE / PAD / BODY
+int  get_pad()                                     # device id of the target pad, -1 if none
 ```
+
+On a phone, `rumble()` becomes one `impact()`: strong-dominant is heavy or
+rigid, weak-dominant is soft or light, balanced is medium, and pulses of 80 ms
+or more pick the fuller style of each pair.
 
 Style constants (`STYLE_LIGHT` … `STYLE_RIGID`) are plain ints shared by both
 platforms, so one number selects a `UIImpactFeedbackStyle` on iOS and a
 waveform on Android.
+
+# Gamepads and desktop
+
+Godot 4 only, and needs **Godot 4.5+** on desktop: since 4.5 joypads on
+Windows, macOS and Linux go through SDL3, so Xbox, DualShock 4, DualSense and
+Switch Pro rumble work from the engine alone (`Input.start_joy_vibration`).
+No native plugin is involved; nothing to install beyond the autoload.
+
+**Routing.** Feedback goes to whatever the player last touched. A joypad button
+or a stick / trigger past a dead zone selects that pad. A key, mouse click,
+mouse movement or touch selects the phone body on iOS / Android and nothing on
+desktop. Until the first input, desktop uses the first connected pad.
+`route()` reports the current choice. Tracking runs in the autoload's
+`_input()`, so a node that marks every event handled in its own `_input()`
+hides those events from it.
+
+**Patterns.** Each `Kind` is a short sequence of `(weak, strong, ms)` pulses
+and rests (`_PAD_PATTERNS` in the autoload); multi-pulse kinds such as
+`WARNING` keep their gaps. A new call on the same pad replaces the running
+sequence. Steps advance on frames, so timings are quantised to the frame time
+(about 16 ms at 60 fps). The values are starting points to tune on hardware.
+
+**Safety.** Every pad stops on focus loss, on app pause and when the autoload
+leaves the tree. A pulse is clamped to 1 ms .. 2 s (Godot reads 0 as infinite).
+The autoload processes while the tree is paused, so pause menus keep feedback.
+A disconnected pad is dropped and the next connected one takes over.
+
+**Capability.** `is_supported()` is true when a pad is connected. Godot cannot
+tell whether a pad has motors, so a pad without them counts too.
+
+**Godot 3** stays mobile only: no SDL3 there, and desktop rumble on Windows is
+XInput only.
 
 # Platform notes
 

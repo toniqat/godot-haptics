@@ -14,9 +14,10 @@ extends Node
 ##
 ## Every call is a silent no-op on desktop, so you never need to guard.
 ##
-## Godot 3 variant. Kept in sync with autoload/godot_4/Haptics.gd; the only
-## difference is the fallback, because Godot 3's Input.vibrate_handheld
-## accepts no amplitude.
+## Godot 3 variant. Kept in sync with the mobile half of
+## autoload/godot_4/Haptics.gd. Two differences: the fallback, because Godot 3's
+## Input.vibrate_handheld accepts no amplitude, and no gamepad routing, because
+## Godot 3 has no SDL3 joypads (Windows rumble is XInput only).
 
 # Mirrors HapticsImpactStyle in ios/plugin/haptics/haptics.h and
 # HapticsImpactType.fromStyle on Android. Same int, either platform.
