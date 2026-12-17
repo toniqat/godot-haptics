@@ -7,7 +7,9 @@ public enum HapticsNotificationType implements HapticsVibrationType {
     WARNING(
         "WARNING",
         new long[] { 0, 30, 40, 30, 50, 60 },
-        new int[] { 255, 255, 255, 255, 255, 255 },
+        // Capacitor ships every amplitude at 255, which also vibrates the 40 / 50 ms
+        // rests and blurs the three pulses into one buzz. Odd indices are the rests.
+        new int[] { 0, 255, 0, 255, 0, 255 },
         new long[] { 0, 30, 40, 30, 50, 60 }
     ),
     ERROR("ERROR", new long[] { 0, 27, 45, 50 }, new int[] { 0, 120, 0, 250 }, new long[] { 0, 27, 45, 50 });

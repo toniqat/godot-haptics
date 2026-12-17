@@ -9,14 +9,14 @@ on:
       versions:
         description: 'Space-separated Godot versions to build (e.g. "4.5" or "4.4 4.5 4.6")'
         required: false
-        default: '4.5'
+        default: '4.5 4.7'
 
 # The release scripts default to every version in build.env — 19 of them,
 # oldest first, under `set -e`. One old template failing to compile against a
 # current Xcode kills the job before it ever reaches the version we actually
 # ship. Build what we need; widen this deliberately.
 env:
-  BUILD_VERSIONS: ${{ github.event.inputs.versions || '4.5' }}
+  BUILD_VERSIONS: ${{ github.event.inputs.versions || '4.5 4.7' }}
 
 jobs:
   build-android:
