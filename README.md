@@ -51,11 +51,20 @@ export preset.
 
 ## Android
 
-Download the Android plugin (match your Godot version), extract it to
-`your_project/android/plugins`, enable `Haptics` in the Android export preset,
-and enable the `Vibrate` permission.
+**Godot 4.2+ (plugin v2).** Download `android-plugin-v2-godot-4.2+.zip` and
+extract it at your project root, so you get `res://addons/Haptics/`. Enable
+`Haptics` in *Project Settings > Plugins*. That is what puts the AAR into
+Android exports; there is no checkbox in the export preset. One zip works on
+every 4.2+ version.
 
-*Note:* Android requires [gradle build](https://docs.godotengine.org/en/stable/tutorials/export/android_gradle_build.html) to use plugins.
+**Godot 3.x, 4.0, 4.1 (plugin v1).** Download `android-template-<version>.zip`
+for your exact Godot version, extract it to `your_project/android/plugins`,
+and enable `Haptics` in the Android export preset.
+
+Either way, enable *Gradle Build* in the Android export preset (plugins need
+it, see [Gradle builds](https://docs.godotengine.org/en/stable/tutorials/export/android_gradle_build.html)).
+The `VIBRATE` permission comes from the plugin's manifest, so you do not have
+to tick it yourself.
 
 ## Autoload
 

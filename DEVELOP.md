@@ -45,19 +45,25 @@ Just install [requirements](#requirements) tools and make sure it work. The rest
 
 ### Android
 
-Make sure you have opened the example (Godot 3 or 4 base on your prefer). Install Android Custom Template (So there will be `android/plugins` folder)
+The Android plugin builds in one of two formats, picked from the Godot version:
 
-Coding android plugin in `./android` folder
+| Godot | Format | Built against | Output |
+|---|---|---|---|
+| 4.2+ | v2: editor addon (`android/addon/Haptics/`) + AAR | `org.godotengine:godot:4.2.0.stable` from Maven Central (`ANDROID_V2_GODOT_LIB` in `build.env`) | one `android-plugin-v2-godot-4.2+.zip` for every 4.2+ version |
+| 3.x, 4.0, 4.1 | v1: AAR + `Haptics.gdap` | the per-version `godot-lib*.aar` (`install.sh`) | `android-template-<version>.zip` |
 
-Then run:
+Gradle takes the format as `-PgodotPluginApi=v1|v2`; the only difference is the
+manifest (`android/app/src/v1` / `src/v2`). The scripts pass it for you.
+
+Coding android plugin in `./android` folder, then run:
 
 ```sh
-./scripts/android/build <version>
+./scripts/android/build.sh <version>
 ```
 
-The plugin will build and also copy to the example, and you are ready to test it :)
-
-(Remember the check if the plugin is checked in exported preset)
+For 4.2+ this copies the addon and the AAR into `example/godot_4/addons/Haptics/`
+(the `bin/` folder is gitignored). For older versions it copies into the
+example's `android/plugins` if you have installed the Android build template.
 
 ### iOS
 

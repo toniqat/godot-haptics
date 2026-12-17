@@ -2,6 +2,20 @@ plugins {
     id 'com.android.library'
 }
 
+// Which Godot Android plugin format to build.
+//   v2 (default): Godot 4.2+. Compiles against the godot-lib published on Maven
+//                 Central, so one AAR serves every 4.2+ engine version.
+//   v1:           Godot 3.x, 4.0, 4.1. Compiles against the per-version
+//                 godot-lib*.aar that scripts/android/install.sh drops in libs/.
+// Pick with -PgodotPluginApi=v1 (the scripts do this from the Godot version).
+def godotPluginApi = (project.findProperty('godotPluginApi') ?: 'v2').toString()
+if (!(godotPluginApi in ['v1', 'v2'])) {
+    throw new GradleException("godotPluginApi must be v1 or v2, got '${godotPluginApi}'")
+}
+// Oldest engine the v2 AAR is compiled against. Every API the plugin touches
+// (GodotPlugin, getActivity, @UsedByGodot) is stable from here on.
+def godotLibV2 = (project.findProperty('godotLibV2') ?: '4.2.0.stable').toString()
+
 android {
     namespace 'vn.kyoz.godot.haptics'
     compileSdk 33
@@ -13,6 +27,14 @@ android {
         versionName "1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // The two formats differ only in the manifest meta-data prefix
+    // (org.godotengine.plugin.v1 / .v2), so the source stays shared.
+    sourceSets {
+        main {
+            manifest.srcFile "src/${godotPluginApi}/AndroidManifest.xml"
+        }
     }
 
     buildTypes {
@@ -28,6 +50,11 @@ android {
 }
 
 dependencies {
-    compileOnly fileTree(dir: 'libs', include: ['godot-lib*.aar'])
-    implementation 'androidx.appcompat:appcompat:1.6.1'
+    if (godotPluginApi == 'v1') {
+        compileOnly fileTree(dir: 'libs', include: ['godot-lib*.aar'])
+    } else {
+        compileOnly "org.godotengine:godot:${godotLibV2}"
+    }
+    // Only for @NonNull, which is not retained at runtime: nothing to ship.
+    compileOnly 'androidx.annotation:annotation:1.6.0'
 }

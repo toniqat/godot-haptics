@@ -8,13 +8,41 @@ CACHE_DIR=${ANDROID_CACHE_DIR}
 BUILD_VERSIONS=($([ ! -z "$1" ] && echo $1 || echo ${ANDROID_TEMPLATES[@]}))
 AAR_OUTPUT_PATH=android/app/build/outputs/aar
 RELEASE_FOLDER=.release/android
+ADDON_NAME=${ANDROID_ADDON_NAME}
 
 echo ">> Init release folder..."
 mkdir -p $RELEASE_FOLDER
 
+# Godot 4.2+ (plugin v2): one AAR serves every version, so it is built once
+# and released as a version-free addon zip.
+V2_BUILT=0
+
 # Build template for all versions (or provided version)
 for version in "${BUILD_VERSIONS[@]}"; do
-    echo ">> Building android template version: $version"
+    if is_android_v2 $version; then
+        if [ $V2_BUILT -eq 1 ]; then
+            echo ">> $version: covered by the v2 addon already built"
+            continue
+        fi
+        echo ">> Building android plugin v2 (Godot 4.2+), requested by $version"
+
+        rm -rf $AAR_OUTPUT_PATH/*
+        cd android
+        ./gradlew assembleRelease -PgodotPluginApi=v2 -PgodotLibV2=${ANDROID_V2_GODOT_LIB}
+        cd ..
+
+        STAGE=$(mktemp -d)
+        mkdir -p $STAGE/addons/$ADDON_NAME/bin
+        cp ${ANDROID_ADDON_DIR}/plugin.cfg ${ANDROID_ADDON_DIR}/export_plugin.gd $STAGE/addons/$ADDON_NAME/
+        cp $AAR_OUTPUT_PATH/app-release.aar $STAGE/addons/$ADDON_NAME/bin/${ADDON_NAME}-release.aar
+        ROOT=$(pwd)
+        (cd $STAGE && zip -r $ROOT/$RELEASE_FOLDER/android-plugin-v2-godot-4.2+.zip addons)
+        rm -rf $STAGE
+        V2_BUILT=1
+        continue
+    fi
+
+    echo ">> Building android template version: $version (plugin v1)"
 
     echo "- Cleaning..."
     rm -rf $AAR_OUTPUT_PATH/*
@@ -31,7 +59,7 @@ for version in "${BUILD_VERSIONS[@]}"; do
 
     echo "- Building lib..."
     cd android
-    ./gradlew assembleRelease
+    ./gradlew assembleRelease -PgodotPluginApi=v1
     cd ..
 
     echo ">> Release to zip file..."
@@ -40,4 +68,3 @@ for version in "${BUILD_VERSIONS[@]}"; do
         $AAR_OUTPUT_PATH/${PLUGIN_NAME}-release.aar \
         android/${GDAP_FILE}
 done
-

@@ -2,3 +2,5 @@
 .release
 .cache
 .sconsign.dblite
+# Built AARs copied in by scripts/android/build.sh
+example/*/addons/Haptics/bin/

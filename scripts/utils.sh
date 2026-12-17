@@ -10,6 +10,14 @@ get_android_template_file_name() {
     fi
 }
 
+# True (exit 0) when the version uses the Android plugin v2 format: Godot 4.2+.
+is_android_v2() {
+    local major minor
+    major=$(echo "$1" | cut -d. -f1)
+    minor=$(echo "$1" | cut -d. -f2)
+    [ "$major" -gt 4 ] || { [ "$major" -eq 4 ] && [ "$minor" -ge 2 ]; }
+}
+
 get_ios_template_file_name() {
     echo extracted_headers_godot_$1.zip
 }
