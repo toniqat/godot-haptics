@@ -3,12 +3,24 @@ extends Node
 ## Test screen for every Haptics path. Press the buttons with a pad (d-pad and
 ## A / Cross) to feel pad rumble; tap them on a phone to feel the phone body.
 ## On desktop a mouse click routes nowhere, by design: the label says so.
+##
+## Tabs: Test (this screen), Tuner (pad pattern tuning, screens/tuner.gd) and
+## Checklist (the hardware pass with a saved report, screens/checklist.gd).
+## Switch tabs with the pad's shoulder buttons.
+
+const Tuner := preload("res://screens/tuner.gd")
+const Checklist := preload("res://screens/checklist.gd")
 
 var _status: Label
 var _weak: HSlider
 var _strong: HSlider
 var _ms: HSlider
 var _flash := ""
+var _tabs: TabContainer
+var _ds_start: HSlider
+var _ds_end: HSlider
+var _ds_strength: HSlider
+var _ds_frequency: HSlider
 
 # A continuous buzz whose intensity ramps up over 0.4 s, then a sharp tap.
 const _AHAP_RISE := {
@@ -34,9 +46,20 @@ const _AHAP_RISE := {
 
 
 func _ready() -> void:
+	_tabs = TabContainer.new()
+	_tabs.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	$CanvasLayer.add_child(_tabs)
+
 	var scroll := ScrollContainer.new()
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	$CanvasLayer.add_child(scroll)
+	scroll.name = "Test"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tabs.add_child(scroll)
+	var tuner := Tuner.new()
+	tuner.name = "Tuner"
+	_tabs.add_child(tuner)
+	var checklist := Checklist.new()
+	checklist.name = "Checklist"
+	_tabs.add_child(checklist)
 
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -73,6 +96,22 @@ func _ready() -> void:
 		else:
 			print("HapticsTriggers extension not loaded"))
 
+	_section(box, "DualSense adaptive triggers (HapticsTriggers extension)")
+	_ds_start = _slider(box, "start", 0.0, 1.0, 0.05, 0.3)
+	_ds_end = _slider(box, "end (weapon)", 0.0, 1.0, 0.05, 0.6)
+	_ds_strength = _slider(box, "strength / amp", 0.0, 1.0, 0.05, 0.8)
+	_ds_frequency = _slider(box, "frequency Hz", 1, 255, 1, 40)
+	for side in [["R2", Haptics.Trigger.RIGHT], ["L2", Haptics.Trigger.LEFT]]:
+		var t: int = side[1]
+		_button(box, "%s resistance" % side[0], func(): Haptics.set_trigger_resistance(t, _ds_start.value, _ds_strength.value))
+		_button(box, "%s weapon" % side[0], func(): Haptics.set_trigger_weapon(t, _ds_start.value, _ds_end.value, _ds_strength.value))
+		_button(box, "%s vibration" % side[0], func(): Haptics.set_trigger_vibration(t, _ds_start.value, _ds_strength.value, int(_ds_frequency.value)))
+	_button(box, "Triggers off", func(): Haptics.set_trigger_off())
+	# Not polled in _process: the first query switches on the extension's
+	# DualSense support.
+	_button(box, "Has adaptive triggers?", func():
+		_flash = "has_adaptive_triggers: %s" % Haptics.has_adaptive_triggers())
+
 	_section(box, "play_ahap (iOS 13+ phone body)")
 	_button(box, "AHAP: rising buzz then tap", func():
 		if not Haptics.play_ahap(_AHAP_RISE):
@@ -91,7 +130,30 @@ func _ready() -> void:
 			break
 
 
+# Shoulder buttons switch tabs, so the whole app works from a pad.
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		var by := 0
+		if event.button_index == JOY_BUTTON_LEFT_SHOULDER:
+			by = -1
+		elif event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+			by = 1
+		if by != 0:
+			_tabs.current_tab = wrapi(_tabs.current_tab + by, 0, _tabs.get_tab_count())
+			_focus_first(_tabs.get_current_tab_control())
+			get_viewport().set_input_as_handled()
+
+
+func _focus_first(root: Node) -> void:
+	for child in root.find_children("*", "BaseButton", true, false):
+		if child.is_visible_in_tree():
+			child.grab_focus()
+			return
+
+
 func _process(_delta: float) -> void:
+	if not _status.is_visible_in_tree():
+		return
 	var pad := Haptics.get_pad()
 	var pad_text := "none"
 	if pad >= 0:
