@@ -170,9 +170,23 @@ void rumble(weak: float, strong: float, ms: int)   # one pulse, routed like play
 void rumble_steps(steps: Array)                    # [[weak, strong, ms(, left, right)], rest_ms, ...]
 void rumble_triggers(left: float, right: float, ms: int)  # trigger motors (HapticsTriggers extension)
 bool has_trigger_rumble(device: int = -1)          # the pad has trigger motors we can drive
-void stop()                                        # stop every pad, drop sequences
+void stop()                                        # stop every pad, drop sequences, release triggers
 int  route()                                       # Route.NONE / PAD / BODY
 int  get_pad()                                     # device id of the target pad, -1 if none
+
+# DualSense adaptive triggers (Godot 4, HapticsTriggers extension)
+enum Trigger { LEFT, RIGHT, BOTH }
+bool has_adaptive_triggers(device: int = -1)
+void set_trigger_resistance(side, start: float, strength: float)
+void set_trigger_weapon(side, start: float, end: float, strength: float)
+void set_trigger_vibration(side, start: float, amplitude: float, frequency: int)
+void set_trigger_off(side = Trigger.BOTH)
+void set_trigger_effect_raw(side, block: PackedByteArray)   # 11-byte firmware block
+
+# pad pattern tuning (Godot 4)
+Array get_pad_pattern(kind: int, built_in: bool = false)
+void  set_pad_pattern(kind: int, steps: Array)     # same step format as rumble_steps()
+void  reset_pad_patterns(kind: int = -1)           # -1: every Kind
 ```
 
 On a phone, `rumble()` and `rumble_steps()` play natively as one pattern, so
@@ -223,7 +237,9 @@ hides those events from it.
 and rests (`_PAD_PATTERNS` in the autoload); multi-pulse kinds such as
 `WARNING` keep their gaps. A new call on the same pad replaces the running
 sequence. Steps advance on frames, so timings are quantised to the frame time
-(about 16 ms at 60 fps). The values are starting points to tune on hardware.
+(about 16 ms at 60 fps). The values are starting points to tune on hardware:
+the example project's **Tuner** tab edits them live and exports a new
+`_PAD_PATTERNS`, and `set_pad_pattern()` lets a game swap in its own.
 
 **Safety.** Every pad stops on focus loss, on app pause and when the autoload
 leaves the tree. A pulse is clamped to 1 ms .. 2 s (Godot reads 0 as infinite).
@@ -247,6 +263,28 @@ Godot has no API for them, so this needs the optional
 `res://addons/HapticsTriggers/`). Without it, trigger values are ignored. An
 engine with `Input.start_joy_trigger_vibration` (draft in
 [docs/engine-pr](./docs/engine-pr)) is used instead when present.
+
+**DualSense adaptive triggers.** Resistance, a weapon-style break and
+trigger vibration, through the same extension:
+
+```gdscript
+Haptics.set_trigger_weapon(Haptics.Trigger.RIGHT, 0.3, 0.6, 1.0)   # start, end, strength
+Haptics.set_trigger_resistance(Haptics.Trigger.LEFT, 0.0, 0.5)    # start, strength
+Haptics.set_trigger_vibration(Haptics.Trigger.BOTH, 0.2, 0.8, 40) # start, amplitude, Hz
+Haptics.set_trigger_off()
+```
+
+Positions and strengths are 0..1 of the trigger's travel and snap to the
+controller's 10 zones and 8 strength steps. An effect stays until replaced:
+`stop()`, focus loss, pause, exit and `enabled = false` release it, so set it
+again when focus returns. The first `has_adaptive_triggers()` or
+`set_trigger_*()` call switches on the extension's DualSense driver; a game
+that never calls them never opens a DualSense from the extension. Not yet
+checked on hardware.
+
+**Hardware pass.** The example project's **Checklist** tab walks the checks of
+[roadmap section 7](./docs/HAPTICS_ROADMAP.md#7-test-matrix) and saves a
+Markdown report; keep reports in [docs/hardware-results](./docs/hardware-results).
 
 **Godot 3** stays mobile only: no SDL3 there, and desktop rumble on Windows is
 XInput only.

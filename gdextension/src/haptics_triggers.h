@@ -3,6 +3,7 @@
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 
 #include <unordered_map>
 
@@ -10,8 +11,8 @@ struct SDL_Gamepad;
 
 namespace godot {
 
-// Trigger rumble (the motors in the triggers of Xbox One / Series pads) for
-// desktop Godot, which has no API for it. Registered as the engine singleton
+// Trigger rumble (the motors in the triggers of Xbox One / Series pads) and
+// DualSense adaptive triggers for desktop Godot, which has no API for either. Registered as the engine singleton
 // "HapticsTriggers"; the Haptics autoload drives it.
 //
 // It runs a second SDL3 instance next to the engine's own, restricted to the
@@ -42,6 +43,17 @@ public:
 	bool rumble(int p_device, float p_weak, float p_strong, float p_left, float p_right, int p_ms);
 	void stop(int p_device);
 	void stop_all();
+	// DualSense adaptive triggers. Off until enabled: enabling turns on SDL's
+	// HIDAPI PS5 driver in this instance, which opens the DualSense next to the
+	// engine's own SDL (see README.md). Can be switched at any time.
+	void set_dualsense_enabled(bool p_enabled);
+	bool is_dualsense_enabled() const;
+	// The pad is a DualSense (or Edge) this instance can send trigger effects to.
+	bool has_adaptive_triggers(int p_device);
+	// Raw 11-byte DualSense trigger effect blocks (mode byte first). An empty
+	// array leaves that trigger as it is. The effect stays until replaced:
+	// send mode 0x05 (off) to release a trigger.
+	bool set_trigger_effect(int p_device, const PackedByteArray &p_left, const PackedByteArray &p_right);
 	// Hotplug detection and effect expiry.
 	void update();
 	// What this instance sees, for test screens and bug reports.
@@ -57,13 +69,18 @@ private:
 
 	bool init_tried = false;
 	bool initialized = false;
+	bool dualsense = false;
 	// SDL instance id -> open gamepad.
 	std::unordered_map<uint32_t, SDL_Gamepad *> open_pads;
 
 	bool ensure_init();
 	SDL_Gamepad *open(uint32_t p_id);
-	SDL_Gamepad *gamepad_for_device(int p_device);
+	// Sony pads are matched only when p_sony is true, so that trigger rumble
+	// queries never open a DualSense here.
+	SDL_Gamepad *gamepad_for_device(int p_device, bool p_sony = false);
 	void close_missing();
+	// Mode 0x05 (off) on both triggers of a DualSense.
+	void send_trigger_off(SDL_Gamepad *p_pad);
 };
 
 } // namespace godot

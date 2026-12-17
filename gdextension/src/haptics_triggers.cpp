@@ -35,6 +35,16 @@ bool same_model(const PadKey &p_a, const PadKey &p_b) {
 	return p_a.vendor == p_b.vendor && p_a.product == p_b.product;
 }
 
+constexpr int SONY_VENDOR = 0x054C;
+// DualSense trigger effect blocks: 11 bytes each, at these offsets of SDL's
+// DS5EffectsState_t (SDL_hidapi_ps5.c), which SDL_SendGamepadEffect takes.
+constexpr int DS5_EFFECT_SIZE = 47;
+constexpr int DS5_RIGHT_TRIGGER = 10;
+constexpr int DS5_LEFT_TRIGGER = 21;
+constexpr int DS5_TRIGGER_BYTES = 11;
+constexpr uint8_t DS5_ENABLE_RIGHT_TRIGGER = 0x04;
+constexpr uint8_t DS5_ENABLE_LEFT_TRIGGER = 0x08;
+
 Uint16 to_u16(float p_value) {
 	float clamped = std::clamp(p_value, 0.0f, 1.0f);
 	return (Uint16)(clamped * 0xFFFF);
@@ -63,6 +73,10 @@ void HapticsTriggers::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("rumble", "device", "weak", "strong", "left_trigger", "right_trigger", "ms"), &HapticsTriggers::rumble);
 	ClassDB::bind_method(D_METHOD("stop", "device"), &HapticsTriggers::stop);
 	ClassDB::bind_method(D_METHOD("stop_all"), &HapticsTriggers::stop_all);
+	ClassDB::bind_method(D_METHOD("set_dualsense_enabled", "enabled"), &HapticsTriggers::set_dualsense_enabled);
+	ClassDB::bind_method(D_METHOD("is_dualsense_enabled"), &HapticsTriggers::is_dualsense_enabled);
+	ClassDB::bind_method(D_METHOD("has_adaptive_triggers", "device"), &HapticsTriggers::has_adaptive_triggers);
+	ClassDB::bind_method(D_METHOD("set_trigger_effect", "device", "left", "right"), &HapticsTriggers::set_trigger_effect);
 	ClassDB::bind_method(D_METHOD("update"), &HapticsTriggers::update);
 	ClassDB::bind_method(D_METHOD("get_gamepads"), &HapticsTriggers::get_gamepads);
 }
@@ -78,12 +92,18 @@ bool HapticsTriggers::ensure_init() {
 	// Only backends that can share a controller with the engine's own SDL.
 	//   RawInput: RegisterRawInputDevices is per process and per usage, so a
 	//     second registration would take raw input away from the engine.
-	//   HIDAPI: writes HID output reports (also left out of the build).
+	//   HIDAPI: writes HID output reports. Off, except the PS5 driver once
+	//     DualSense adaptive triggers are enabled (set_dualsense_enabled).
 	//   DirectInput / XInput / IOKit: no trigger motors, nothing to gain.
 	// Left: Windows.Gaming.Input on Windows, GameController (MFi) on macOS,
 	// the two backends that drive trigger motors without exclusive access.
 	SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
 	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");
+	// The PS5 driver repaints the lightbar and player lights for its player
+	// index when it starts effects. Left at SDL's defaults, which match what
+	// the engine's SDL shows for the first pad (turning the player LED hint off
+	// here would switch the lights off instead).
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, dualsense ? "1" : "0");
 	SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");
 	SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "0");
 	SDL_SetHint(SDL_HINT_JOYSTICK_IOKIT, "0");
@@ -148,7 +168,7 @@ void HapticsTriggers::close_missing() {
 // independently, so match on what both can see: vendor / product id, the
 // serial number when both know it, then connection order among identical
 // pads (device ids and SDL instance ids both grow with connection order).
-SDL_Gamepad *HapticsTriggers::gamepad_for_device(int p_device) {
+SDL_Gamepad *HapticsTriggers::gamepad_for_device(int p_device, bool p_sony) {
 	if (!ensure_init() || p_device < 0) {
 		return nullptr;
 	}
@@ -165,6 +185,9 @@ SDL_Gamepad *HapticsTriggers::gamepad_for_device(int p_device) {
 
 	const PadKey key = godot_key(p_device);
 	if (key.vendor == 0 && key.product == 0) {
+		return nullptr;
+	}
+	if ((key.vendor == SONY_VENDOR) != p_sony) {
 		return nullptr;
 	}
 	int nth = 0;
@@ -241,6 +264,12 @@ void HapticsTriggers::stop(int p_device) {
 		SDL_RumbleGamepad(pad, 0, 0, 0);
 		SDL_RumbleGamepadTriggers(pad, 0, 0, 0);
 	}
+	if (dualsense) {
+		SDL_Gamepad *sony = gamepad_for_device(p_device, true);
+		if (sony != nullptr && SDL_GetGamepadType(sony) == SDL_GAMEPAD_TYPE_PS5) {
+			send_trigger_off(sony);
+		}
+	}
 }
 
 void HapticsTriggers::stop_all() {
@@ -248,9 +277,84 @@ void HapticsTriggers::stop_all() {
 		return;
 	}
 	for (auto &entry : open_pads) {
+		if (SDL_GetGamepadType(entry.second) == SDL_GAMEPAD_TYPE_PS5) {
+			// Main motors belong to the engine on a DualSense; release only
+			// the triggers set here.
+			send_trigger_off(entry.second);
+			continue;
+		}
 		SDL_RumbleGamepad(entry.second, 0, 0, 0);
 		SDL_RumbleGamepadTriggers(entry.second, 0, 0, 0);
 	}
+}
+
+void HapticsTriggers::set_dualsense_enabled(bool p_enabled) {
+	if (dualsense == p_enabled) {
+		return;
+	}
+	if (initialized && !p_enabled) {
+		// Release every trigger before the driver lets go of the pad.
+		for (auto &entry : open_pads) {
+			if (SDL_GetGamepadType(entry.second) == SDL_GAMEPAD_TYPE_PS5) {
+				send_trigger_off(entry.second);
+			}
+		}
+	}
+	dualsense = p_enabled;
+	if (initialized) {
+		// SDL re-runs driver selection on its next update.
+		SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, p_enabled ? "1" : "0");
+		SDL_UpdateGamepads();
+		close_missing();
+	}
+}
+
+bool HapticsTriggers::is_dualsense_enabled() const {
+	return dualsense;
+}
+
+bool HapticsTriggers::has_adaptive_triggers(int p_device) {
+	if (!dualsense) {
+		return false;
+	}
+	SDL_Gamepad *pad = gamepad_for_device(p_device, true);
+	return pad != nullptr && SDL_GetGamepadType(pad) == SDL_GAMEPAD_TYPE_PS5;
+}
+
+bool HapticsTriggers::set_trigger_effect(int p_device, const PackedByteArray &p_left, const PackedByteArray &p_right) {
+	if (!dualsense) {
+		return false;
+	}
+	SDL_Gamepad *pad = gamepad_for_device(p_device, true);
+	if (pad == nullptr || SDL_GetGamepadType(pad) != SDL_GAMEPAD_TYPE_PS5) {
+		return false;
+	}
+	if ((!p_left.is_empty() && p_left.size() != DS5_TRIGGER_BYTES) || (!p_right.is_empty() && p_right.size() != DS5_TRIGGER_BYTES)) {
+		UtilityFunctions::push_warning("[HapticsTriggers] A trigger effect is 11 bytes, or empty to leave the trigger as it is.");
+		return false;
+	}
+	uint8_t effect[DS5_EFFECT_SIZE] = {};
+	// Only the trigger bits: every other field is left to the engine's SDL.
+	if (!p_right.is_empty()) {
+		effect[0] |= DS5_ENABLE_RIGHT_TRIGGER;
+		std::copy(p_right.ptr(), p_right.ptr() + DS5_TRIGGER_BYTES, effect + DS5_RIGHT_TRIGGER);
+	}
+	if (!p_left.is_empty()) {
+		effect[0] |= DS5_ENABLE_LEFT_TRIGGER;
+		std::copy(p_left.ptr(), p_left.ptr() + DS5_TRIGGER_BYTES, effect + DS5_LEFT_TRIGGER);
+	}
+	if (effect[0] == 0) {
+		return true;
+	}
+	return SDL_SendGamepadEffect(pad, effect, sizeof(effect));
+}
+
+void HapticsTriggers::send_trigger_off(SDL_Gamepad *p_pad) {
+	uint8_t effect[DS5_EFFECT_SIZE] = {};
+	effect[0] = DS5_ENABLE_RIGHT_TRIGGER | DS5_ENABLE_LEFT_TRIGGER;
+	effect[DS5_RIGHT_TRIGGER] = 0x05;
+	effect[DS5_LEFT_TRIGGER] = 0x05;
+	SDL_SendGamepadEffect(p_pad, effect, sizeof(effect));
 }
 
 void HapticsTriggers::update() {
@@ -283,6 +387,7 @@ Array HapticsTriggers::get_gamepads() {
 			SDL_PropertiesID props = SDL_GetGamepadProperties(pad);
 			entry["rumble"] = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
 			entry["trigger_rumble"] = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
+			entry["adaptive_triggers"] = SDL_GetGamepadType(pad) == SDL_GAMEPAD_TYPE_PS5;
 		}
 		out.push_back(entry);
 	}

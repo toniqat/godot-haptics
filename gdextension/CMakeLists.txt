@@ -1,5 +1,6 @@
-# HapticsTriggers: trigger rumble (Xbox One / Series impulse triggers) for
-# desktop Godot 4.5+, which the engine does not expose. See README.md.
+# HapticsTriggers: trigger rumble (Xbox One / Series impulse triggers) and
+# DualSense adaptive triggers for desktop Godot 4.5+, which the engine does not
+# expose. See README.md.
 #
 #   cmake -S gdextension -B build/triggers -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build/triggers --config Release
@@ -26,20 +27,25 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-# --- SDL3: joystick + gamepad only, static, no HIDAPI -----------------------
-# HIDAPI is left out on purpose: it writes HID output reports, which would
-# fight the engine's own SDL over the same controller.
+# --- SDL3: joystick + gamepad only, static ------------------------------------
+# HIDAPI is compiled in for the PS5 driver alone (DualSense adaptive triggers).
+# Every HIDAPI driver stays off at run time until the project enables
+# DualSense support, and then only the PS5 one (src/haptics_triggers.cpp).
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
-foreach(subsystem AUDIO VIDEO GPU RENDER CAMERA HAPTIC POWER DIALOG TRAY HIDAPI)
+foreach(subsystem AUDIO VIDEO GPU RENDER CAMERA HAPTIC POWER DIALOG TRAY)
     set(SDL_${subsystem} OFF CACHE BOOL "" FORCE)
 endforeach()
 set(SDL_JOYSTICK ON CACHE BOOL "" FORCE)
 set(SDL_SENSOR ON CACHE BOOL "" FORCE)
+set(SDL_HIDAPI ON CACHE BOOL "" FORCE)
+set(SDL_HIDAPI_JOYSTICK ON CACHE BOOL "" FORCE)
+set(SDL_HIDAPI_LIBUSB OFF CACHE BOOL "" FORCE)
+set(SDL_VIRTUAL_JOYSTICK OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(SDL3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git

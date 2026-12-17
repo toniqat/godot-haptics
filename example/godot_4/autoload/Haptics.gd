@@ -21,8 +21,9 @@ extends Node
 ## Desktop pad rumble needs Godot 4.5+ (SDL3 joypads). On older 4.x it works
 ## only where the engine's own joypad driver supports rumble. Trigger rumble
 ## (Xbox impulse triggers) needs the optional HapticsTriggers GDExtension, or an
-## engine with Input.start_joy_trigger_vibration. Calls with nowhere to go are
-## silent no-ops, so you never need to guard.
+## engine with Input.start_joy_trigger_vibration; DualSense adaptive triggers
+## need the extension. Calls with nowhere to go are silent no-ops, so you never
+## need to guard.
 
 # Mirrors HapticsImpactStyle in ios/plugin/haptics/haptics.h and
 # HapticsImpactType.fromStyle on Android. Same int, either platform.
@@ -48,10 +49,18 @@ enum Kind {
 ## Where feedback goes right now. See route().
 enum Route { NONE, PAD, BODY }
 
+## Which DualSense trigger an adaptive trigger effect goes to.
+enum Trigger { LEFT = 1, RIGHT = 2, BOTH = 3 }
+
 ## Turn this off from a settings screen and persist it yourself. The OS-level
 ## haptics switch is not readable from Godot, so this is the only toggle the
-## player has inside the game.
-var enabled: bool = true
+## player has inside the game. Turning it off stops what is playing and
+## releases adaptive triggers.
+var enabled: bool = true:
+	set(value):
+		enabled = value
+		if not value and is_inside_tree():
+			stop()
 
 ## Multiplies both pad motors, 0..1. Persist it yourself. The phone body is not
 ## affected: its strength is the platform's own.
@@ -65,7 +74,9 @@ var rumble_all_pads: bool = false
 
 # Pad steps are [weak 0..1, strong 0..1, ms] or, with the trigger motors,
 # [weak, strong, ms, left_trigger, right_trigger]; a bare number is a rest of
-# that many ms. Starting values from docs/HAPTICS_ROADMAP.md, to be tuned on hardware.
+# that many ms. Starting values from docs/HAPTICS_ROADMAP.md, to be tuned on
+# hardware (the example project's Tuner tab). set_pad_pattern() overrides them
+# at run time.
 const _PAD_PATTERNS := {
 	Kind.SELECT: [[0.25, 0.0, 25]],
 	Kind.LIGHT: [[0.4, 0.0, 40]],
@@ -112,6 +123,12 @@ const _BODY := -1
 # instead of a sustained buzz: a continuous event this short reads as mush.
 const _TRANSIENT_MS := 20
 
+# DualSense trigger effect modes (the first byte of an 11-byte block).
+const _DS5_OFF := 0x05
+const _DS5_FEEDBACK := 0x21
+const _DS5_WEAPON := 0x25
+const _DS5_VIBRATION := 0x26
+
 enum _Source { NONE, PAD, OTHER }
 
 var _plugin: Object = null
@@ -128,6 +145,8 @@ var _body_pattern: bool = false
 # HapticsTriggers GDExtension does, for the pads it can match.
 var _engine_triggers: bool = false
 var _ext: Object = null
+# Kind -> steps, the live pad patterns. Starts as a copy of _PAD_PATTERNS.
+var _pad_patterns: Dictionary = _PAD_PATTERNS.duplicate(true)
 # device -> bool: every motor of this pad goes through the extension.
 var _ext_pads := {}
 var _warned: bool = false
@@ -176,8 +195,9 @@ func init() -> void:
 		and _plugin.has_method("has_core_haptics") and _plugin.has_core_haptics())
 	_engine_triggers = Input.has_method("start_joy_trigger_vibration")
 	# Not touched until a pad needs it, so a project that never rumbles never
-	# starts the extension's SDL.
-	if not _mobile and not _engine_triggers and _ext == null and Engine.has_singleton("HapticsTriggers"):
+	# starts the extension's SDL. Kept even when the engine drives trigger
+	# rumble itself: DualSense adaptive triggers still need it.
+	if not _mobile and _ext == null and Engine.has_singleton("HapticsTriggers"):
 		_ext = Engine.get_singleton("HapticsTriggers")
 	if _pad < 0:
 		var pads := Input.get_connected_joypads()
@@ -210,6 +230,17 @@ func has_trigger_rumble(device: int = -1) -> bool:
 	if _engine_triggers:
 		return Input.call("has_joy_trigger_vibration", target)
 	return _uses_ext(target)
+
+
+## True when the pad (default: the one feedback goes to) is a DualSense whose
+## adaptive triggers set_trigger_*() can drive. Needs the HapticsTriggers
+## extension; the first call (or the first set_trigger_*()) switches on its
+## DualSense support, so call it only in a game that uses adaptive triggers.
+func has_adaptive_triggers(device: int = -1) -> bool:
+	var target := _pad if device < 0 else device
+	if target < 0 or not _enable_dualsense():
+		return false
+	return _ext.has_adaptive_triggers(target)
 
 
 ## True when the native plugin is loaded at all, whatever the hardware reports.
@@ -253,7 +284,7 @@ func play(kind: int) -> void:
 		return
 	match route():
 		Route.PAD:
-			_pad_play(_PAD_PATTERNS.get(kind, _PAD_PATTERNS[Kind.MEDIUM]), 1.0)
+			_pad_play(_pad_patterns.get(kind, _pad_patterns[Kind.MEDIUM]), 1.0)
 		Route.BODY:
 			_body_play(kind)
 
@@ -268,7 +299,7 @@ func impact(style: int, intensity: float = 1.0) -> void:
 		return
 	match route():
 		Route.PAD:
-			_pad_play(_PAD_PATTERNS[_kind_for_style(style)], intensity)
+			_pad_play(_pad_patterns[_kind_for_style(style)], intensity)
 		Route.BODY:
 			if _plugin == null:
 				_fallback(_kind_for_style(style))
@@ -371,8 +402,79 @@ func play_ahap(pattern: Variant) -> bool:
 	return _play_native_body(func(): return _plugin.play_ahap(json))
 
 
-## Stops every pad and drops every running sequence. Called on focus loss,
-## pause and exit; call it yourself on a scene change mid-rumble.
+# --- DualSense adaptive triggers ---------------------------------------------
+#
+# Positions and strengths are 0..1 over the trigger's travel; the controller
+# has 10 zones and 8 strength steps, so values snap to those. An effect stays
+# until replaced or released: stop(), focus loss, pause, exit and
+# `enabled = false` release every trigger set here (re-apply the effect after
+# focus returns). Routed like play() (pad
+# only); a no-op on anything but a DualSense with the extension loaded.
+
+## Resistance from `start` to the end of travel, `strength` 0..1 (0 releases).
+## A bow string, a stiff switch, a brake.
+func set_trigger_resistance(side: int, start: float, strength: float) -> void:
+	_trigger_effect(side, _ds5_feedback(start, strength))
+
+
+## A section of resistance that gives way, like a gun's trigger break: it
+## pushes back from `start` to `end` (0..1, at least one zone apart), then snaps.
+func set_trigger_weapon(side: int, start: float, end: float, strength: float) -> void:
+	_trigger_effect(side, _ds5_weapon(start, end, strength))
+
+
+## The trigger buzzes from `start` to the end of travel: `amplitude` 0..1,
+## `frequency` in Hz (1..255). An engine, a machine gun.
+func set_trigger_vibration(side: int, start: float, amplitude: float, frequency: int) -> void:
+	_trigger_effect(side, _ds5_vibration(start, amplitude, frequency))
+
+
+## Releases the trigger(s): no resistance, no vibration.
+func set_trigger_off(side: int = Trigger.BOTH) -> void:
+	_trigger_effect(side, _ds5_off())
+
+
+## An 11-byte DualSense trigger effect block, mode byte first, for effects the
+## helpers above do not cover.
+func set_trigger_effect_raw(side: int, block: PackedByteArray) -> void:
+	if block.size() != 11:
+		push_warning("[Haptics] A DualSense trigger effect is 11 bytes.")
+		return
+	_trigger_effect(side, block)
+
+
+# --- pattern tuning ------------------------------------------------------------
+
+## The pad steps play(kind) uses now, as a copy; with built_in, the shipped
+## ones whatever set_pad_pattern() did.
+func get_pad_pattern(kind: int, built_in: bool = false) -> Array:
+	var patterns := _PAD_PATTERNS if built_in else _pad_patterns
+	return patterns.get(kind, patterns[Kind.MEDIUM]).duplicate(true)
+
+
+## Replaces the pad steps of one Kind (same step format as rumble_steps()).
+## For tuning, or for a game that wants its own feel. Not persisted.
+func set_pad_pattern(kind: int, steps: Array) -> void:
+	if not _PAD_PATTERNS.has(kind):
+		push_warning("[Haptics] Unknown Kind %s." % kind)
+		return
+	if _normalise(steps, 1.0).is_empty():
+		push_warning("[Haptics] Ignoring an empty pattern for Kind %s." % kind)
+		return
+	_pad_patterns[kind] = steps.duplicate(true)
+
+
+## Back to the built-in pad patterns: one Kind, or all with the default -1.
+func reset_pad_patterns(kind: int = -1) -> void:
+	if kind < 0:
+		_pad_patterns = _PAD_PATTERNS.duplicate(true)
+	elif _PAD_PATTERNS.has(kind):
+		_pad_patterns[kind] = _PAD_PATTERNS[kind].duplicate(true)
+
+
+## Stops every pad and drops every running sequence, and releases adaptive
+## triggers. Called on focus loss, pause and exit; call it yourself on a scene
+## change mid-rumble.
 func stop() -> void:
 	_sequences.clear()
 	set_process(false)
@@ -380,6 +482,7 @@ func stop() -> void:
 		_plugin.stop_patterns()
 	_body_pattern = false
 	if _ext != null:
+		# Also releases every DualSense trigger the extension set.
 		_ext.stop_all()
 	for device in Input.get_connected_joypads():
 		if _engine_triggers:
@@ -532,13 +635,105 @@ func _apply_step(target: int, step: Array) -> void:
 
 
 # True when this pad's motors go through the HapticsTriggers extension: it has
-# trigger motors there. Cached per pad until it reconnects.
+# trigger motors there and the engine cannot drive them. Cached per pad until
+# it reconnects.
 func _uses_ext(device: int) -> bool:
-	if _ext == null or device < 0:
+	if _ext == null or _engine_triggers or device < 0:
 		return false
 	if not _ext_pads.has(device):
 		_ext_pads[device] = _ext.is_available() and _ext.has_trigger_rumble(device)
 	return _ext_pads[device]
+
+
+# --- DualSense ------------------------------------------------------------------
+
+# Switches on the extension's DualSense support. An extension older than the
+# autoload lacks it: false.
+func _enable_dualsense() -> bool:
+	if _ext == null or not _ext.has_method("set_dualsense_enabled"):
+		return false
+	if not _ext.is_dualsense_enabled():
+		_ext.set_dualsense_enabled(true)
+	return true
+
+
+func _trigger_effect(side: int, block: PackedByteArray) -> void:
+	if not enabled or not _focused or route() != Route.PAD or not _enable_dualsense():
+		return
+	var left := block if side & Trigger.LEFT else PackedByteArray()
+	var right := block if side & Trigger.RIGHT else PackedByteArray()
+	var devices: Array = Input.get_connected_joypads() if rumble_all_pads else [_pad]
+	for device in devices:
+		_ext.set_trigger_effect(device, left, right)
+
+
+# Effect blocks, as the DualSense firmware takes them (layout as reverse
+# engineered by the community, e.g. Nielk1's TriggerEffectGenerator).
+static func _ds5_off() -> PackedByteArray:
+	var b := PackedByteArray()
+	b.resize(11)
+	b[0] = _DS5_OFF
+	return b
+
+
+# 0..1 of travel -> zone 0..9.
+static func _ds5_zone(position: float) -> int:
+	return clampi(roundi(clampf(position, 0.0, 1.0) * 9.0), 0, 9)
+
+
+# 0..1 -> 0..8, 0 meaning off.
+static func _ds5_level(value: float) -> int:
+	return clampi(roundi(clampf(value, 0.0, 1.0) * 8.0), 0, 8)
+
+
+# Mode byte, the 10-bit active-zone mask, then a 3-bit value per active zone.
+static func _ds5_zoned(mode: int, start_zone: int, level: int) -> PackedByteArray:
+	var b := PackedByteArray()
+	b.resize(11)
+	var active := 0
+	var values := 0
+	for zone in range(start_zone, 10):
+		active |= 1 << zone
+		values |= ((level - 1) & 0x07) << (3 * zone)
+	b[0] = mode
+	b[1] = active & 0xFF
+	b[2] = (active >> 8) & 0xFF
+	for i in 4:
+		b[3 + i] = (values >> (8 * i)) & 0xFF
+	return b
+
+
+static func _ds5_feedback(start: float, strength: float) -> PackedByteArray:
+	var level := _ds5_level(strength)
+	if level == 0:
+		return _ds5_off()
+	return _ds5_zoned(_DS5_FEEDBACK, _ds5_zone(start), level)
+
+
+static func _ds5_weapon(start: float, end: float, strength: float) -> PackedByteArray:
+	var level := _ds5_level(strength)
+	if level == 0:
+		return _ds5_off()
+	# The firmware wants start in zones 2..7 and end after it, up to 8.
+	var s := clampi(_ds5_zone(start), 2, 7)
+	var e := clampi(_ds5_zone(end), s + 1, 8)
+	var zones := (1 << s) | (1 << e)
+	var b := PackedByteArray()
+	b.resize(11)
+	b[0] = _DS5_WEAPON
+	b[1] = zones & 0xFF
+	b[2] = (zones >> 8) & 0xFF
+	b[3] = level - 1
+	return b
+
+
+static func _ds5_vibration(start: float, amplitude: float, frequency: int) -> PackedByteArray:
+	var level := _ds5_level(amplitude)
+	if level == 0 or frequency <= 0:
+		return _ds5_off()
+	var b := _ds5_zoned(_DS5_VIBRATION, _ds5_zone(start), level)
+	b[9] = clampi(frequency, 1, 255)
+	return b
 
 
 # --- phone body ---------------------------------------------------------------
