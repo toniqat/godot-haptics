@@ -8,6 +8,9 @@ deinitialization="unregister_haptics_types"
 [dependencies]
 linked=[]
 embedded=[]
+; CoreHaptics is deliberately NOT listed: this would make it a required
+; framework and crash at launch on iOS 12. It is weak-linked automatically
+; (see plugin/haptics/haptics.mm).
 system=[]
 
 capabilities=[]

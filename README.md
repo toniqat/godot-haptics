@@ -35,11 +35,10 @@ crisp tick when a value changes under your finger, the double-tap that means
 `UIFeedbackGenerator`; on Android from tuned `VibrationEffect` waveforms.
 This plugin exposes both behind one API.
 
-**iOS is UIKit-only by design.** Everything here lives in UIKit, which the app
-already links, so the plugin adds no framework dependency and cannot fail to
-load on an older iOS. Custom AHAP waveforms would require
-`CoreHaptics.framework` to be weak-linked through the `.gdip`; that is
-deliberately out of scope for now.
+**iOS.** The fixed effects are UIKit, which the app already links. Custom
+patterns (AHAP) and the accurate capability check use CoreHaptics on iOS 13+.
+CoreHaptics is weak-linked, so the plugin still loads on older iOS, where those
+calls report `false` and do nothing.
 
 # Installation
 
@@ -154,6 +153,13 @@ void notify_success()
 void notify_warning()
 void notify_error()
 
+# custom patterns
+bool has_core_haptics()                            # iOS 13+ with a Taptic Engine
+bool play_ahap(pattern)                            # AHAP Dictionary, JSON text or res:// path (iOS 13+)
+bool waveform(timings: PackedInt32Array,           # Android: ms per segment,
+              amplitudes: PackedInt32Array)        #   amplitude 0..255 (0 = gap); native plugin call
+void stop_patterns()                               # native plugin call; stop() also does this
+
 # capability
 bool is_supported()            # device can produce haptics
 bool has_plugin()              # native plugin is loaded at all
@@ -167,9 +173,30 @@ int  route()                                       # Route.NONE / PAD / BODY
 int  get_pad()                                     # device id of the target pad, -1 if none
 ```
 
-On a phone, `rumble()` becomes one `impact()`: strong-dominant is heavy or
-rigid, weak-dominant is soft or light, balanced is medium, and pulses of 80 ms
-or more pick the fuller style of each pair.
+On a phone, `rumble()` and `rumble_steps()` play natively as one pattern, so
+their timing does not depend on the frame rate: an AHAP pattern on iOS 13+
+(intensity = the stronger motor, sharpness high for weak-dominant pulses, low
+for strong-dominant ones, pulses under 20 ms become taps) and one vibrator
+waveform on Android (amplitude = the stronger motor). Without either, each
+pulse becomes one `impact()`: strong-dominant is heavy or rigid, weak-dominant
+is soft or light, balanced is medium, and pulses of 80 ms or more pick the
+fuller style of each pair.
+
+`play_ahap()` is for hand-made Core Haptics patterns. It returns `false` and
+does nothing unless the feedback would go to the phone body and CoreHaptics is
+there, so fall back yourself:
+
+```gdscript
+if not Haptics.play_ahap("res://haptics/heartbeat.ahap"):
+    Haptics.play(Haptics.Kind.HEAVY)
+```
+
+`.ahap` files are not resources: add `*.ahap` to the export preset's
+*Filters to export non-resource files*.
+
+The autoload and the native plugin ship together. An autoload newer than the
+plugin falls back to the per-pulse path where it can, but on Android an older
+plugin logs a "method not found" error for `waveform`.
 
 Style constants (`STYLE_LIGHT` … `STYLE_RIGID`) are plain ints shared by both
 platforms, so one number selects a `UIImpactFeedbackStyle` on iOS and a
@@ -214,11 +241,17 @@ versions they degrade to the nearest fixed-strength style rather than going
 silent. Generators are cached and pre-warmed, which is what makes `prepare()`
 meaningful — allocating a fresh generator per call (as upstream did) throws
 away the warm-up every time. All calls are marshalled to the main thread.
-`is_supported()` is a heuristic: UIKit exposes no public "does this device have
-a Taptic Engine" query, and the accurate one (`CHHapticEngine`) would drag in
-CoreHaptics. Calls on hardware without a Taptic Engine are silent no-ops, so
-use `is_supported()` to decide whether to *offer* a haptics setting, not to
-gate calls.
+`is_supported()` is accurate on iOS 13+ (`CHHapticEngine` hardware
+capabilities); below that it is a heuristic (any iPhone). Calls on hardware
+without a Taptic Engine are silent no-ops, so use `is_supported()` to decide
+whether to *offer* a haptics setting, not to gate calls.
+
+CoreHaptics is weak-linked without any export setting: the plugin is compiled
+for iOS 10, so every CoreHaptics reference is weak, and the linker then loads
+the framework as optional. Do not list `CoreHaptics.framework` in the `.gdip`:
+that adds it to Xcode as a required framework and the app would fail to launch
+on iOS 12. One engine is shared by the app; iOS stops it in the background and
+the next pattern restarts it.
 
 **Android.** Amplitude control needs API 26; `selection()` uses the platform's
 own `EFFECT_TICK` on API 29+ and a hand-rolled waveform below that. Impact and

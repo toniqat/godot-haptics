@@ -55,6 +55,18 @@ public:
     void notify_warning();
     void notify_error();
 
+    // --- custom patterns (CoreHaptics, iOS 13+) -----------------------
+    // All of these are false / no-ops below iOS 13 or on hardware without
+    // a Taptic Engine. CoreHaptics is weak-linked, see haptics.mm.
+    bool has_core_haptics();
+    // An AHAP document as JSON text. Replaces the pattern playing now.
+    bool play_ahap(String p_json);
+    // One tap. intensity and sharpness are 0..1.
+    bool play_transient(float p_intensity, float p_sharpness);
+    // A sustained buzz of p_ms milliseconds.
+    bool play_continuous(float p_intensity, float p_sharpness, int p_ms);
+    void stop_patterns();
+
     static Haptics *get_singleton();
 
     Haptics();

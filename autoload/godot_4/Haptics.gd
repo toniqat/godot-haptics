@@ -105,10 +105,21 @@ const _MOUSE_THRESHOLD := 4.0
 # Sequencer target for the phone body. Pad device ids are 0 and up.
 const _BODY := -1
 
+# Body pulses shorter than this become one CoreHaptics tap (HapticTransient)
+# instead of a sustained buzz: a continuous event this short reads as mush.
+const _TRANSIENT_MS := 20
+
 enum _Source { NONE, PAD, OTHER }
 
 var _plugin: Object = null
 var _mobile: bool = false
+var _android: bool = false
+# CoreHaptics custom patterns available (iOS 13+, Taptic Engine, plugin new
+# enough to have them).
+var _ahap: bool = false
+# A native body pattern (AHAP or Android waveform) may still be playing, so
+# stop() has something to cancel.
+var _body_pattern: bool = false
 var _warned: bool = false
 var _focused: bool = true
 var _source: int = _Source.NONE
@@ -148,8 +159,11 @@ func _notification(what: int) -> void:
 func init() -> void:
 	var os_name := OS.get_name()
 	_mobile = os_name == "iOS" or os_name == "Android"
+	_android = os_name == "Android"
 	if _mobile and _plugin == null and Engine.has_singleton("Haptics"):
 		_plugin = Engine.get_singleton("Haptics")
+	_ahap = (os_name == "iOS" and _plugin != null
+		and _plugin.has_method("has_core_haptics") and _plugin.has_core_haptics())
 	if _pad < 0:
 		var pads := Input.get_connected_joypads()
 		if not pads.is_empty():
@@ -171,6 +185,11 @@ func is_supported() -> bool:
 ## True when the native plugin is loaded at all, whatever the hardware reports.
 func has_plugin() -> bool:
 	return _plugin != null
+
+
+## True when play_ahap() can play: iOS 13+ on hardware with a Taptic Engine.
+func has_core_haptics() -> bool:
+	return _ahap
 
 
 ## Device id of the pad feedback goes to, or -1 when none is connected.
@@ -282,7 +301,32 @@ func rumble_steps(steps: Array) -> void:
 		Route.PAD:
 			_pad_play(steps, 1.0)
 		Route.BODY:
-			_start_sequence(_BODY, _normalise(steps, 1.0))
+			_body_steps(_normalise(steps, 1.0))
+
+
+## Plays a Core Haptics pattern on the phone body (iOS 13+). pattern is an
+## AHAP Dictionary, AHAP JSON text, or a res:// / user:// path to an .ahap
+## file (add "*.ahap" to the export preset's non-resource filter). Returns
+## false, doing nothing, when the feedback would not go to the phone body or
+## CoreHaptics is unavailable; fall back to play() or rumble_steps() then.
+## Replaces the pattern playing now.
+func play_ahap(pattern: Variant) -> bool:
+	if not enabled or not _ahap or route() != Route.BODY:
+		return false
+	var json := ""
+	if pattern is Dictionary:
+		json = JSON.stringify(pattern)
+	elif pattern is String and (pattern.begins_with("res://") or pattern.begins_with("user://")):
+		json = FileAccess.get_file_as_string(pattern)
+		if json.is_empty():
+			push_warning("[Haptics] Could not read AHAP file %s (%s)" % [pattern, error_string(FileAccess.get_open_error())])
+			return false
+	elif pattern is String:
+		json = pattern
+	else:
+		push_warning("[Haptics] play_ahap expects a Dictionary, JSON text or a file path.")
+		return false
+	return _play_native_body(func(): return _plugin.play_ahap(json))
 
 
 ## Stops every pad and drops every running sequence. Called on focus loss,
@@ -290,6 +334,9 @@ func rumble_steps(steps: Array) -> void:
 func stop() -> void:
 	_sequences.clear()
 	set_process(false)
+	if _body_pattern and _plugin != null:
+		_plugin.stop_patterns()
+	_body_pattern = false
 	for device in Input.get_connected_joypads():
 		Input.stop_joy_vibration(device)
 
@@ -415,6 +462,69 @@ func _apply_step(target: int, step: Array) -> void:
 
 
 # --- phone body ---------------------------------------------------------------
+
+# A whole sequence on the phone body. A native pattern keeps the timing exact
+# (CoreHaptics on iOS 13+, one vibrator waveform on Android); otherwise the
+# frame-driven sequencer approximates each pulse with an impact.
+func _body_steps(steps: Array) -> void:
+	if steps.is_empty():
+		return
+	if _plugin != null and _focused:
+		if _ahap:
+			var json := JSON.stringify(_steps_to_ahap(steps))
+			if _play_native_body(func(): return _plugin.play_ahap(json)):
+				return
+		elif _android:
+			var timings := PackedInt32Array()
+			var amplitudes := PackedInt32Array()
+			for step in steps:
+				var level: float = maxf(step[0], step[1])
+				timings.append(step[2])
+				amplitudes.append(0 if level <= 0.0 else clampi(roundi(level * 255.0), 1, 255))
+			if _play_native_body(func(): return _plugin.waveform(timings, amplitudes)):
+				return
+	_start_sequence(_BODY, steps)
+
+
+# Runs a native pattern call. The frame-driven body sequence it replaces is
+# dropped. A plugin older than the autoload lacks the method and returns
+# null, which counts as failure.
+func _play_native_body(native: Callable) -> bool:
+	var ok: Variant = native.call()
+	if ok == true:
+		_sequences.erase(_BODY)
+		_body_pattern = true
+		return true
+	return false
+
+
+# Steps to an AHAP document. A pad's weak motor is the high-frequency one, so
+# weak-dominant pulses get high sharpness and strong-dominant ones low.
+static func _steps_to_ahap(steps: Array) -> Dictionary:
+	var events := []
+	var t := 0.0
+	for step in steps:
+		var weak: float = step[0]
+		var strong: float = step[1]
+		var ms: int = step[2]
+		var level := maxf(weak, strong)
+		if level > 0.0:
+			var event := {
+				"Time": t,
+				"EventParameters": [
+					{"ParameterID": "HapticIntensity", "ParameterValue": level},
+					{"ParameterID": "HapticSharpness", "ParameterValue": 0.5 + 0.5 * (weak - strong) / (weak + strong)},
+				],
+			}
+			if ms < _TRANSIENT_MS:
+				event["EventType"] = "HapticTransient"
+			else:
+				event["EventType"] = "HapticContinuous"
+				event["EventDuration"] = ms / 1000.0
+			events.append({"Event": event})
+		t += ms / 1000.0
+	return {"Version": 1.0, "Pattern": events}
+
 
 func _body_play(kind: int) -> void:
 	if _plugin == null:

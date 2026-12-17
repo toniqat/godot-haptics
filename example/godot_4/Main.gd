@@ -8,6 +8,29 @@ var _status: Label
 var _weak: HSlider
 var _strong: HSlider
 var _ms: HSlider
+var _flash := ""
+
+# A continuous buzz whose intensity ramps up over 0.4 s, then a sharp tap.
+const _AHAP_RISE := {
+	"Version": 1.0,
+	"Pattern": [
+		{"Event": {"Time": 0.0, "EventType": "HapticContinuous", "EventDuration": 0.4,
+			"EventParameters": [
+				{"ParameterID": "HapticIntensity", "ParameterValue": 1.0},
+				{"ParameterID": "HapticSharpness", "ParameterValue": 0.3},
+			]}},
+		{"ParameterCurve": {"ParameterID": "HapticIntensityControl", "Time": 0.0,
+			"ParameterCurveControlPoints": [
+				{"Time": 0.0, "ParameterValue": 0.2},
+				{"Time": 0.4, "ParameterValue": 1.0},
+			]}},
+		{"Event": {"Time": 0.5, "EventType": "HapticTransient",
+			"EventParameters": [
+				{"ParameterID": "HapticIntensity", "ParameterValue": 1.0},
+				{"ParameterID": "HapticSharpness", "ParameterValue": 1.0},
+			]}},
+	],
+}
 
 
 func _ready() -> void:
@@ -39,6 +62,11 @@ func _ready() -> void:
 	_button(box, "Long rumble then Stop (2 s cap)", func(): Haptics.rumble(0.3, 0.6, 5000))
 	_button(box, "Stop", func(): Haptics.stop())
 
+	_section(box, "play_ahap (iOS 13+ phone body)")
+	_button(box, "AHAP: rising buzz then tap", func():
+		if not Haptics.play_ahap(_AHAP_RISE):
+			_flash = "play_ahap returned false (no CoreHaptics, or not routed to the body)")
+
 	_section(box, "Settings")
 	var intensity := _slider(box, "pad_intensity", 0.0, 1.0, 0.05, Haptics.pad_intensity)
 	intensity.value_changed.connect(func(v): Haptics.pad_intensity = v)
@@ -58,9 +86,9 @@ func _process(_delta: float) -> void:
 	if pad >= 0:
 		pad_text = "%d (%s)" % [pad, Input.get_joy_name(pad)]
 	var route_text: String = ["NONE (use a pad to press the buttons)", "PAD", "BODY"][Haptics.route()]
-	_status.text = "OS: %s\nRoute: %s\nPad: %s\nConnected pads: %s\nSupported: %s, plugin: %s" % [
+	_status.text = "OS: %s\nRoute: %s\nPad: %s\nConnected pads: %s\nSupported: %s, plugin: %s, CoreHaptics: %s\n%s" % [
 		OS.get_name(), route_text, pad_text, Input.get_connected_joypads(),
-		Haptics.is_supported(), Haptics.has_plugin(),
+		Haptics.is_supported(), Haptics.has_plugin(), Haptics.has_core_haptics(), _flash,
 	]
 
 

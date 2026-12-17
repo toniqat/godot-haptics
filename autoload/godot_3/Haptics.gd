@@ -175,6 +175,38 @@ func notify_error() -> void:
 	play(Kind.ERROR)
 
 
+# --- custom patterns ----------------------------------------------------------
+
+## True on iOS 13+ hardware with a Taptic Engine: play_ahap() can play.
+func has_core_haptics() -> bool:
+	return (_plugin != null and OS.get_name() == "iOS"
+		and _plugin.has_method("has_core_haptics") and _plugin.has_core_haptics())
+
+
+## Plays a Core Haptics pattern (iOS 13+). pattern is an AHAP Dictionary or
+## AHAP JSON text. Returns false, doing nothing, when CoreHaptics is
+## unavailable; fall back to play() then.
+func play_ahap(pattern) -> bool:
+	if not enabled or not has_core_haptics():
+		return false
+	var json: String = to_json(pattern) if pattern is Dictionary else str(pattern)
+	return _plugin.play_ahap(json)
+
+
+## Android only: segment i lasts timings[i] ms at amplitudes[i] (0..255,
+## 0 = gap). Returns false when there is no plugin or no vibrator.
+func waveform(timings: PoolIntArray, amplitudes: PoolIntArray) -> bool:
+	if not enabled or _plugin == null or OS.get_name() != "Android":
+		return false
+	return _plugin.waveform(timings, amplitudes)
+
+
+## Cancels a pattern started by play_ahap() or waveform().
+func stop_patterns() -> void:
+	if _plugin != null:
+		_plugin.stop_patterns()
+
+
 # --- internals ----------------------------------------------------------------
 
 func _kind_for_style(style: int) -> int:

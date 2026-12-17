@@ -182,4 +182,74 @@ public class Haptics extends GodotPlugin {
     public void notify_error() {
         play(HapticsNotificationType.ERROR, 1.0f);
     }
+
+    // --- custom patterns -------------------------------------------------
+
+    // A custom waveform: segment i lasts timings[i] ms at amplitudes[i]
+    // (0..255, 0 = silent gap). The counterpart of iOS play_ahap: the GDScript
+    // autoload sends a whole rumble_steps() sequence here in one call, so its
+    // timing does not depend on the frame rate. Replaces whatever is playing.
+    @UsedByGodot
+    public boolean waveform(int[] timings, int[] amplitudes) {
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            return false;
+        }
+        if (timings == null || amplitudes == null || timings.length == 0
+                || timings.length != amplitudes.length) {
+            Log.w(TAG, "waveform: timings and amplitudes must be non-empty and the same length");
+            return false;
+        }
+
+        long[] times = new long[timings.length];
+        int[] amps = new int[amplitudes.length];
+        boolean audible = false;
+        for (int i = 0; i < timings.length; i++) {
+            times[i] = Math.max(0, timings[i]);
+            amps[i] = Math.max(0, Math.min(255, amplitudes[i]));
+            audible |= amps[i] > 0 && times[i] > 0;
+        }
+        if (!audible) {
+            return false;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Without amplitude control the platform plays any non-zero
+            // amplitude at its default strength, which keeps the rhythm.
+            vibrator.vibrate(VibrationEffect.createWaveform(times, amps, -1));
+        } else {
+            vibratePre26(onOffPattern(times, amps), -1);
+        }
+        return true;
+    }
+
+    @UsedByGodot
+    public void stop_patterns() {
+        if (vibrator != null) {
+            vibrator.cancel();
+        }
+    }
+
+    // Pre-26 patterns alternate off / on durations, starting with off.
+    // Adjacent segments in the same state merge.
+    private static long[] onOffPattern(long[] times, int[] amps) {
+        java.util.ArrayList<Long> out = new java.util.ArrayList<>();
+        boolean lastOn = false;
+        for (int i = 0; i < times.length; i++) {
+            boolean on = amps[i] > 0;
+            if (!out.isEmpty() && on == lastOn) {
+                out.set(out.size() - 1, out.get(out.size() - 1) + times[i]);
+                continue;
+            }
+            if (out.isEmpty() && on) {
+                out.add(0L);
+            }
+            out.add(times[i]);
+            lastOn = on;
+        }
+        long[] pattern = new long[out.size()];
+        for (int i = 0; i < pattern.length; i++) {
+            pattern[i] = out.get(i);
+        }
+        return pattern;
+    }
 }
