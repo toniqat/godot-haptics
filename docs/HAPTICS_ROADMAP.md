@@ -23,6 +23,8 @@ on top:
 | `6e7edf6` | Section 5: Android plugin v2 for 4.2+, v1 kept below; example project on 4.5 |
 | `e4d02ce` | Section 6: CoreHaptics (AHAP, accurate `is_supported()`) on iOS 13+, Android `waveform()` |
 | `801316b` | Section 6: trigger rumble (HapticsTriggers GDExtension + engine PR draft) |
+| `1fc125a` | Section 6: DualSense adaptive triggers (extension + autoload), `set_pad_pattern()` for tuning |
+| `7ee834f` | Section 7 tooling: example Tuner and Checklist tabs, `docs/hardware-results` |
 
 ### Feature surface
 
@@ -157,13 +159,16 @@ Only if a game needs them; each is weeks, not days.
 Status: CoreHaptics done (`e4d02ce`): weak-linked by compiling for iOS 10 and leaving it out of the `.gdip`, with
 `play_ahap()` and body `rumble_steps()` as AHAP. Trigger rumble done twice over (`801316b`): the
 [HapticsTriggers GDExtension](../gdextension) (Windows WGI, macOS GameController; Linux impossible without HIDAPI)
-and a [draft engine patch](engine-pr) the autoload will prefer once merged. DualSense adaptive triggers / HD haptics
-not started.
+and a [draft engine patch](engine-pr) the autoload will prefer once merged; the patch builds on `master` and passes
+the class reference check (Windows, see its README). DualSense adaptive triggers done (`1fc125a`) in the same
+extension: SDL's HIDAPI PS5 driver, switched on at first use, sends trigger-only effect reports next to the engine's
+SDL; resistance, weapon and vibration helpers in the autoload. DualSense HD haptics (audio-driven) not started.
 
 | Feature | Why the engine is not enough | Route |
 |---|---|---|
 | Trigger rumble (Xbox impulse triggers, DualSense) | SDL3 has `SDL_RumbleGamepadTriggers`; Godot does not expose it | GDExtension linking SDL3, or an engine PR |
-| DualSense adaptive triggers / HD haptics | Not in SDL's portable API | Platform-specific native code |
+| DualSense adaptive triggers | Not in SDL's portable API | `SDL_SendGamepadEffect` through the PS5 HIDAPI driver in the extension (done) |
+| DualSense HD haptics | Driven by the pad's audio channel, not by reports | Platform audio routing; not planned |
 | Custom iOS waveforms (AHAP), accurate `is_supported()` | Needs CoreHaptics | Weak-link `CoreHaptics.framework` (a strong link crashes at launch on iOS 12). As built: compiled for iOS 10 so every reference is weak, and kept **out** of the `.gdip`, which would list it as required |
 
 ## 7. Test matrix
@@ -192,6 +197,12 @@ extension loads and starts SDL, and step / AHAP conversion is right. Nothing has
 | HapticsTriggers, Windows | Xbox Series over USB and Bluetooth: triggers, triggers + motors together, Godot input unaffected (no RawInput loss), two identical pads map to the right devices |
 | HapticsTriggers, macOS | Same, plus the duplicate Objective-C class warning stays harmless |
 | CI | First tagged build of the v2 zip, the iOS lib with CoreHaptics, the extension on `windows-latest` / `macos-latest` |
+| DualSense adaptive triggers | USB and Bluetooth, Windows and macOS: resistance / weapon / vibration felt, main rumble still plays and does not clear them, off / stop / focus loss release them, lightbar and player lights after the first effect |
+| Engine patch | Xbox Series with the patched editor (`docs/engine-pr`): triggers alone, with the main motors, focus loss |
+
+Tooling: the example project's **Checklist** tab runs these checks and saves a Markdown report (keep them in
+[hardware-results](hardware-results)); the **Tuner** tab edits `_PAD_PATTERNS` live and exports the result. Hardware
+on hand: Xbox pad on Windows, Android and iOS phones; no DualSense yet.
 
 ## 8. Not haptics, for reference
 
@@ -206,9 +217,11 @@ from section 3.
 1. ~~Section 2 fixes (WARNING waveform, CI / build.env versions).~~ Done.
 2. ~~Section 3 desktop backend + low-level API, README "Desktop" section, the example project gets a pad test screen.~~
    Done.
-3. Section 7 hardware pass, pattern tuning. **Next**, now with the extra rows above.
+3. Section 7 hardware pass, pattern tuning. **Next**: tooling is in place (Checklist / Tuner tabs), start with the
+   Xbox pad on Windows and the phones, then paste the tuned `_PAD_PATTERNS`.
 4. ~~Section 5 Android v2 migration.~~ Done.
-5. Section 6: CoreHaptics and trigger rumble done; submit the engine PR after the hardware pass; DualSense on demand.
+5. Section 6: CoreHaptics, trigger rumble and DualSense adaptive triggers done; the engine patch builds. Submit it
+   after the Xbox pass (mind Godot's AI disclosure rule, see `docs/engine-pr`). DualSense needs a pad to verify.
 
 ## Sources
 

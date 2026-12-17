@@ -9,7 +9,8 @@ extension, so nothing changes here when it lands.
 
 - Patch: [`0001-input-trigger-rumble.patch`](0001-input-trigger-rumble.patch)
 - Base: `master` at `d7d1032` (2026-12-16), SDL 3.4.20
-- Size: 5 files, +91 lines. Not compiled or tested yet.
+- Size: 5 files, +91 lines. Applies cleanly to `d7d1032` and builds (see
+  "Local build"). Not tested on a pad yet.
 
 ## API
 
@@ -46,10 +47,44 @@ long as possible, about 65 s), independent of the main motors.
   through GameController, on Linux only through HIDAPI. Android and iOS do not
   use the SDL driver; `has_joy_trigger_vibration` stays false there.
 
+## Local build
+
+Checkout at `C:\Project\godot-engine` (branch `trigger-rumble`, outside this
+repository). Windows editor build:
+
+```sh
+pip install scons zstandard
+scons platform=windows target=editor accesskit=no d3d12=no module_openxr_enabled=no -j8
+```
+
+`accesskit=no` / `d3d12=no` skip optional SDKs (or run the
+`misc/scripts/install_*.py` scripts); OpenXR is off only because MSVC 14.5 hit
+internal compiler errors (C1001) in its third-party code here. None of them
+touch input. The C1001s also hit other third-party files at random; rerunning
+the same command picks up where it stopped.
+
+Checked on 2026-12-17 (Windows 11, MSVC 14.5, editor build
+`4.9.dev.custom_build.d7d1032fc`):
+
+| Check | Result |
+|---|---|
+| `git apply` on `master` `d7d1032` | clean |
+| Build | ok, no warnings in the touched files |
+| `--doctool` | regenerated `Input.xml` identical to the patch |
+| `make_rst.py --dry-run doc/classes modules platform` | no warnings or errors |
+| Example project with the Haptics autoload | `_engine_triggers` detected; `has_joy_trigger_vibration`, `start_` / `stop_joy_trigger_vibration` and `rumble_steps` with trigger values run without errors (no pad connected) |
+| Xbox Series pad | not yet: run the example's Checklist tab with this build |
+
 ## Before submitting
+
+0. Godot's `CONTRIBUTING.md` requires AI-authored contributions to say so: a
+   🤖 at the start of the PR title and an "AI disclosure" note in the
+   description. This patch was drafted with an AI agent; disclose it, or
+   rewrite it yourself before you submit it under your own name.
 
 1. Rebase on current `master`, build (`scons platform=windows` / `macos` /
    `linuxbsd`), run `doc/tools/make_rst.py` and the class reference check.
+   Windows done once, see above.
 2. Test on an Xbox Series pad over USB and Bluetooth on Windows and macOS:
    triggers alone, triggers plus main motors at once (both must play), stop,
    focus loss.
