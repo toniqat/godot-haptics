@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 using namespace godot;
@@ -45,6 +46,32 @@ constexpr int DS5_TRIGGER_BYTES = 11;
 constexpr uint8_t DS5_ENABLE_RIGHT_TRIGGER = 0x04;
 constexpr uint8_t DS5_ENABLE_LEFT_TRIGGER = 0x08;
 
+// DualSense and DualSense Edge.
+constexpr int DS5_PRODUCT = 0x0CE6;
+constexpr int DS5_EDGE_PRODUCT = 0x0DF2;
+
+bool is_dualsense(const PadKey &p_key) {
+	return p_key.vendor == SONY_VENDOR && (p_key.product == DS5_PRODUCT || p_key.product == DS5_EDGE_PRODUCT);
+}
+
+// HD haptics: the DualSense's USB audio device has four channels, the last two
+// drive the left and right actuators.
+constexpr int HD_CHANNELS = 4;
+constexpr int HD_LEFT = 2;
+constexpr int HD_RIGHT = 3;
+constexpr int HD_RATE = 48000;
+// hd_rumble(): what the two classic motors become. The actuators respond
+// best roughly between 80 and 300 Hz.
+constexpr float HD_STRONG_HZ = 100.0f;
+constexpr float HD_WEAK_HZ = 200.0f;
+// Linear fade at both ends of a tone, so it does not click.
+constexpr int HD_FADE_FRAMES = HD_RATE / 200; // 5 ms
+constexpr int HD_MAX_MS = 2000;
+
+bool looks_like_dualsense_audio(const char *p_name) {
+	return p_name != nullptr && (SDL_strcasestr(p_name, "dualsense") != nullptr || SDL_strcasestr(p_name, "wireless controller") != nullptr);
+}
+
 Uint16 to_u16(float p_value) {
 	float clamped = std::clamp(p_value, 0.0f, 1.0f);
 	return (Uint16)(clamped * 0xFFFF);
@@ -77,8 +104,13 @@ void HapticsTriggers::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_dualsense_enabled"), &HapticsTriggers::is_dualsense_enabled);
 	ClassDB::bind_method(D_METHOD("has_adaptive_triggers", "device"), &HapticsTriggers::has_adaptive_triggers);
 	ClassDB::bind_method(D_METHOD("set_trigger_effect", "device", "left", "right"), &HapticsTriggers::set_trigger_effect);
+	ClassDB::bind_method(D_METHOD("has_hd_haptics", "device"), &HapticsTriggers::has_hd_haptics);
+	ClassDB::bind_method(D_METHOD("hd_rumble", "device", "weak", "strong", "ms"), &HapticsTriggers::hd_rumble);
+	ClassDB::bind_method(D_METHOD("hd_play", "device", "left", "right", "sample_rate"), &HapticsTriggers::hd_play);
+	ClassDB::bind_method(D_METHOD("hd_stop", "device"), &HapticsTriggers::hd_stop);
 	ClassDB::bind_method(D_METHOD("update"), &HapticsTriggers::update);
 	ClassDB::bind_method(D_METHOD("get_gamepads"), &HapticsTriggers::get_gamepads);
+	ClassDB::bind_method(D_METHOD("get_hd_devices"), &HapticsTriggers::get_hd_devices);
 }
 
 // Lazy, so that a project that never asks for trigger rumble never starts a
@@ -109,6 +141,19 @@ bool HapticsTriggers::ensure_init() {
 	SDL_SetHint(SDL_HINT_JOYSTICK_IOKIT, "0");
 	SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "1");
 	SDL_SetHint(SDL_HINT_JOYSTICK_MFI, "1");
+#if defined(SDL_PLATFORM_LINUX)
+	// Linux has no backend that drives trigger motors without HIDAPI. SDL's
+	// HIDAPI Xbox One driver reaches Bluetooth Xbox One / Series pads through
+	// hidraw, which several processes can open at once; it needs read / write
+	// access to /dev/hidraw* (a udev rule, see README.md). USB pads speak GIP
+	// to the kernel's xpad driver and stay with the engine: reaching them would
+	// take libusb and detaching xpad, which is not built in. The pads this
+	// driver opens get their main motors from here too (one writer per pad).
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "1");
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX_ONE, "1");
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX_360, "0");
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX_360_WIRELESS, "0");
+#endif
 	// No helper thread: everything here runs on the main thread, on demand.
 	SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "0");
 	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -132,6 +177,14 @@ void HapticsTriggers::shutdown() {
 		return;
 	}
 	stop_all();
+	for (auto &entry : hd_streams) {
+		SDL_DestroyAudioStream(entry.second);
+	}
+	hd_streams.clear();
+	if (audio_ready) {
+		SDL_QuitSubSystem(SDL_INIT_AUDIO);
+		audio_ready = false;
+	}
 	for (auto &entry : open_pads) {
 		SDL_CloseGamepad(entry.second);
 	}
@@ -270,6 +323,7 @@ void HapticsTriggers::stop(int p_device) {
 			send_trigger_off(sony);
 		}
 	}
+	hd_stop(p_device);
 }
 
 void HapticsTriggers::stop_all() {
@@ -286,6 +340,7 @@ void HapticsTriggers::stop_all() {
 		SDL_RumbleGamepad(entry.second, 0, 0, 0);
 		SDL_RumbleGamepadTriggers(entry.second, 0, 0, 0);
 	}
+	hd_stop_all();
 }
 
 void HapticsTriggers::set_dualsense_enabled(bool p_enabled) {
@@ -363,6 +418,7 @@ void HapticsTriggers::update() {
 	}
 	SDL_UpdateGamepads();
 	close_missing();
+	hd_close_missing();
 }
 
 Array HapticsTriggers::get_gamepads() {
@@ -388,6 +444,228 @@ Array HapticsTriggers::get_gamepads() {
 			entry["rumble"] = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
 			entry["trigger_rumble"] = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
 			entry["adaptive_triggers"] = SDL_GetGamepadType(pad) == SDL_GAMEPAD_TYPE_PS5;
+		}
+		out.push_back(entry);
+	}
+	SDL_free(ids);
+	return out;
+}
+
+// --- DualSense HD haptics -----------------------------------------------------
+
+// Lazy and separate from the gamepad init: a project that never uses HD
+// haptics never opens an audio device here.
+bool HapticsTriggers::ensure_audio() {
+	if (audio_tried) {
+		return audio_ready;
+	}
+	audio_tried = true;
+	if (!ensure_init()) {
+		return false;
+	}
+	if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+		UtilityFunctions::print_verbose("[HapticsTriggers] SDL audio init failed: ", SDL_GetError());
+		return false;
+	}
+	// Nothing pumps this instance's event queue.
+	SDL_SetEventEnabled(SDL_EVENT_AUDIO_DEVICE_ADDED, false);
+	SDL_SetEventEnabled(SDL_EVENT_AUDIO_DEVICE_REMOVED, false);
+	SDL_SetEventEnabled(SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED, false);
+	audio_ready = true;
+	UtilityFunctions::print_verbose("[HapticsTriggers] SDL audio up: ", SDL_GetCurrentAudioDriver());
+	return true;
+}
+
+uint32_t HapticsTriggers::hd_device_for(int p_device) {
+	if (p_device < 0 || !ensure_audio()) {
+		return 0;
+	}
+	// Which DualSense this is, in connection order.
+	TypedArray<int> connected = Input::get_singleton()->get_connected_joypads();
+	std::vector<int> devices;
+	for (int i = 0; i < connected.size(); i++) {
+		devices.push_back((int)connected[i]);
+	}
+	if (std::find(devices.begin(), devices.end(), p_device) == devices.end() || !is_dualsense(godot_key(p_device))) {
+		return 0;
+	}
+	std::sort(devices.begin(), devices.end());
+	int nth = -1;
+	int index = 0;
+	for (int device : devices) {
+		if (!is_dualsense(godot_key(device))) {
+			continue;
+		}
+		if (device == p_device) {
+			nth = index;
+			break;
+		}
+		index++;
+	}
+	if (nth < 0) {
+		return 0;
+	}
+
+	// Output devices that can be a DualSense's haptics: the right name and at
+	// least four channels (a DualShock 4 or a Bluetooth pad has fewer).
+	int count = 0;
+	SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&count);
+	std::vector<SDL_AudioDeviceID> candidates;
+	for (int i = 0; i < count; i++) {
+		if (!looks_like_dualsense_audio(SDL_GetAudioDeviceName(ids[i]))) {
+			continue;
+		}
+		SDL_AudioSpec spec;
+		int frames = 0;
+		if (SDL_GetAudioDeviceFormat(ids[i], &spec, &frames) && spec.channels >= HD_CHANNELS) {
+			candidates.push_back(ids[i]);
+		}
+	}
+	SDL_free(ids);
+	std::sort(candidates.begin(), candidates.end());
+	// With one DualSense on USB and one on Bluetooth, only one has an audio
+	// device and the order can pair them wrongly. One pad is the usual case.
+	if (nth >= (int)candidates.size()) {
+		return 0;
+	}
+	return candidates[nth];
+}
+
+SDL_AudioStream *HapticsTriggers::hd_stream(int p_device) {
+	const uint32_t devid = hd_device_for(p_device);
+	if (devid == 0) {
+		return nullptr;
+	}
+	auto found = hd_streams.find(devid);
+	if (found != hd_streams.end()) {
+		return found->second;
+	}
+	const SDL_AudioSpec spec = { SDL_AUDIO_F32, HD_CHANNELS, HD_RATE };
+	SDL_AudioStream *stream = SDL_OpenAudioDeviceStream(devid, &spec, nullptr, nullptr);
+	if (stream == nullptr) {
+		UtilityFunctions::print_verbose("[HapticsTriggers] Could not open the DualSense audio device: ", SDL_GetError());
+		return nullptr;
+	}
+	SDL_ResumeAudioStreamDevice(stream);
+	hd_streams[devid] = stream;
+	return stream;
+}
+
+void HapticsTriggers::hd_close_missing() {
+	if (hd_streams.empty()) {
+		return;
+	}
+	int count = 0;
+	SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&count);
+	std::vector<SDL_AudioDeviceID> present(ids, ids + count);
+	SDL_free(ids);
+	for (auto it = hd_streams.begin(); it != hd_streams.end();) {
+		if (std::find(present.begin(), present.end(), it->first) == present.end()) {
+			SDL_DestroyAudioStream(it->second);
+			it = hd_streams.erase(it);
+		} else {
+			++it;
+		}
+	}
+}
+
+bool HapticsTriggers::has_hd_haptics(int p_device) {
+	return hd_device_for(p_device) != 0;
+}
+
+bool HapticsTriggers::hd_rumble(int p_device, float p_weak, float p_strong, int p_ms) {
+	const float weak = std::clamp(p_weak, 0.0f, 1.0f);
+	const float strong = std::clamp(p_strong, 0.0f, 1.0f);
+	if (weak <= 0.0f && strong <= 0.0f) {
+		hd_stop(p_device);
+		return true;
+	}
+	const int frames = HD_RATE * std::clamp(p_ms, 1, HD_MAX_MS) / 1000;
+	// Both motors at full strength must not clip.
+	const float scale = 1.0f / std::max(1.0f, weak + strong);
+	PackedFloat32Array tone;
+	tone.resize(frames);
+	float *out = tone.ptrw();
+	const float tau = 6.28318530718f;
+	for (int i = 0; i < frames; i++) {
+		const float t = (float)i / HD_RATE;
+		float v = (strong * std::sin(tau * HD_STRONG_HZ * t) + weak * std::sin(tau * HD_WEAK_HZ * t)) * scale;
+		const int edge = std::min(i, frames - 1 - i);
+		if (edge < HD_FADE_FRAMES) {
+			v *= (float)edge / HD_FADE_FRAMES;
+		}
+		out[i] = v;
+	}
+	return hd_play(p_device, tone, tone, HD_RATE);
+}
+
+bool HapticsTriggers::hd_play(int p_device, const PackedFloat32Array &p_left, const PackedFloat32Array &p_right, int p_sample_rate) {
+	SDL_AudioStream *stream = hd_stream(p_device);
+	if (stream == nullptr) {
+		return false;
+	}
+	const int64_t frames = std::max(p_left.size(), p_right.size());
+	SDL_ClearAudioStream(stream);
+	if (frames == 0) {
+		return true;
+	}
+	const SDL_AudioSpec src = { SDL_AUDIO_F32, HD_CHANNELS, std::clamp(p_sample_rate, 8000, 192000) };
+	SDL_SetAudioStreamFormat(stream, &src, nullptr);
+	std::vector<float> data((size_t)frames * HD_CHANNELS, 0.0f);
+	const float *left = p_left.ptr();
+	const float *right = p_right.ptr();
+	for (int64_t i = 0; i < frames; i++) {
+		if (i < p_left.size()) {
+			data[i * HD_CHANNELS + HD_LEFT] = std::clamp(left[i], -1.0f, 1.0f);
+		}
+		if (i < p_right.size()) {
+			data[i * HD_CHANNELS + HD_RIGHT] = std::clamp(right[i], -1.0f, 1.0f);
+		}
+	}
+	if (!SDL_PutAudioStreamData(stream, data.data(), (int)(data.size() * sizeof(float)))) {
+		UtilityFunctions::print_verbose("[HapticsTriggers] HD haptics write failed: ", SDL_GetError());
+		return false;
+	}
+	return true;
+}
+
+void HapticsTriggers::hd_stop(int p_device) {
+	if (!audio_ready || hd_streams.empty()) {
+		return;
+	}
+	const uint32_t devid = hd_device_for(p_device);
+	auto found = hd_streams.find(devid);
+	if (found != hd_streams.end()) {
+		SDL_ClearAudioStream(found->second);
+	}
+}
+
+void HapticsTriggers::hd_stop_all() {
+	for (auto &entry : hd_streams) {
+		SDL_ClearAudioStream(entry.second);
+	}
+}
+
+Array HapticsTriggers::get_hd_devices() {
+	Array out;
+	if (!ensure_audio()) {
+		return out;
+	}
+	int count = 0;
+	SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&count);
+	for (int i = 0; i < count; i++) {
+		const char *name = SDL_GetAudioDeviceName(ids[i]);
+		if (!looks_like_dualsense_audio(name)) {
+			continue;
+		}
+		Dictionary entry;
+		entry["audio_id"] = (int64_t)ids[i];
+		entry["name"] = String::utf8(name);
+		SDL_AudioSpec spec;
+		int frames = 0;
+		if (SDL_GetAudioDeviceFormat(ids[i], &spec, &frames)) {
+			entry["channels"] = spec.channels;
+			entry["rate"] = spec.freq;
 		}
 		out.push_back(entry);
 	}

@@ -78,6 +78,21 @@ func _ready() -> void:
 		["Stop", func(): Haptics.stop()]])
 	_check(box, "ds_lights", "Lightbar and player lights after the first trigger effect (note any change)", [])
 
+	_heading(box, "DualSense HD haptics (USB)")
+	_check(box, "hd_found", "The pad's haptic audio device is found (Detect prints it; Bluetooth: none is a pass)", [
+		["Detect", func():
+			var ext = Engine.get_singleton("HapticsTriggers") if Engine.has_singleton("HapticsTriggers") else null
+			print("[Checklist] has_hd_haptics: ", Haptics.has_hd_haptics(), ", devices: ", ext.get_hd_devices() if ext and ext.has_method("get_hd_devices") else [])]])
+	_check(box, "hd_kinds", "With HD on, every Kind plays on the actuators and nothing is heard from the speakers", [
+		["HD on", func(): Haptics.pad_hd_haptics = true],
+		["Play all kinds", all_kinds],
+		["HD off", func(): Haptics.pad_hd_haptics = false]])
+	_check(box, "hd_release", "Stop / focus loss silence the actuators", [
+		["Long buzz", func():
+			Haptics.pad_hd_haptics = true
+			Haptics.rumble(0.3, 0.8, 2000)],
+		["Stop", func(): Haptics.stop()]])
+
 	if mobile:
 		_heading(box, "Phone body (touch the buttons)")
 		_check(box, "body_kinds", "Every Kind is felt on the body", [["Play all kinds", all_kinds]])

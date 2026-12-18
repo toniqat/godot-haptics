@@ -11,3 +11,4 @@ reloadable = false
 
 windows.x86_64 = "bin/libhaptics_triggers.windows.x86_64.dll"
 macos = "bin/libhaptics_triggers.macos.universal.dylib"
+linux.x86_64 = "bin/libhaptics_triggers.linux.x86_64.so"

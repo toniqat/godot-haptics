@@ -4,15 +4,18 @@
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
 
 #include <unordered_map>
 
 struct SDL_Gamepad;
+struct SDL_AudioStream;
 
 namespace godot {
 
-// Trigger rumble (the motors in the triggers of Xbox One / Series pads) and
-// DualSense adaptive triggers for desktop Godot, which has no API for either. Registered as the engine singleton
+// Trigger rumble (the motors in the triggers of Xbox One / Series pads),
+// DualSense adaptive triggers and DualSense HD haptics for desktop Godot, which
+// has no API for any of them. Registered as the engine singleton
 // "HapticsTriggers"; the Haptics autoload drives it.
 //
 // It runs a second SDL3 instance next to the engine's own, restricted to the
@@ -54,10 +57,26 @@ public:
 	// array leaves that trigger as it is. The effect stays until replaced:
 	// send mode 0x05 (off) to release a trigger.
 	bool set_trigger_effect(int p_device, const PackedByteArray &p_left, const PackedByteArray &p_right);
+	// DualSense HD haptics: the pad's voice-coil actuators, driven as audio
+	// channels 3 and 4 of its USB audio device (Bluetooth carries no haptic
+	// audio). Needs an output device named like a DualSense with at least four
+	// channels, so the signal can never reach ordinary speakers. Opens SDL's
+	// audio subsystem on first use.
+	bool has_hd_haptics(int p_device);
+	// A tone for p_ms (1..2000) milliseconds standing in for the two rumble
+	// motors: strong at a low frequency, weak at a higher one, both actuators.
+	// Replaces what is playing.
+	bool hd_rumble(int p_device, float p_weak, float p_strong, int p_ms);
+	// Raw haptic samples, -1..1, one array per actuator (an empty one is
+	// silence), at p_sample_rate Hz. Replaces what is playing.
+	bool hd_play(int p_device, const PackedFloat32Array &p_left, const PackedFloat32Array &p_right, int p_sample_rate);
+	void hd_stop(int p_device);
 	// Hotplug detection and effect expiry.
 	void update();
 	// What this instance sees, for test screens and bug reports.
 	Array get_gamepads();
+	// Output devices that look like a DualSense: name, channels, rate.
+	Array get_hd_devices();
 
 	void shutdown();
 
@@ -72,6 +91,10 @@ private:
 	bool dualsense = false;
 	// SDL instance id -> open gamepad.
 	std::unordered_map<uint32_t, SDL_Gamepad *> open_pads;
+	bool audio_tried = false;
+	bool audio_ready = false;
+	// Physical audio device id -> stream bound to it (channels 1..4, float).
+	std::unordered_map<uint32_t, SDL_AudioStream *> hd_streams;
 
 	bool ensure_init();
 	SDL_Gamepad *open(uint32_t p_id);
@@ -81,6 +104,13 @@ private:
 	void close_missing();
 	// Mode 0x05 (off) on both triggers of a DualSense.
 	void send_trigger_off(SDL_Gamepad *p_pad);
+	bool ensure_audio();
+	// The pad's haptic audio device (0 if none): the nth DualSense-like output
+	// device with four or more channels for the nth DualSense Godot sees.
+	uint32_t hd_device_for(int p_device);
+	SDL_AudioStream *hd_stream(int p_device);
+	void hd_close_missing();
+	void hd_stop_all();
 };
 
 } // namespace godot

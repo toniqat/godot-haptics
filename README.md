@@ -131,6 +131,7 @@ var  enabled: bool            # player-facing toggle (persist it yourself)
 
 var  pad_intensity: float     # 0..1, scales both pad motors (persist it yourself)
 var  rumble_all_pads: bool    # rumble every connected pad, not just the last used
+var  pad_hd_haptics: bool     # Godot 4: DualSense on USB plays patterns on its HD actuators (experimental)
 ```
 
 ## Low level
@@ -181,6 +182,10 @@ void set_trigger_weapon(side, start: float, end: float, strength: float)
 void set_trigger_vibration(side, start: float, amplitude: float, frequency: int)
 void set_trigger_off(side = Trigger.BOTH)
 void set_trigger_effect_raw(side, block: PackedByteArray)   # 11-byte firmware block
+
+# DualSense HD haptics (Godot 4, HapticsTriggers extension, USB, experimental)
+bool has_hd_haptics(device: int = -1)
+bool play_hd_haptics(stream: AudioStreamWAV, device: int = -1)   # 8 / 16-bit PCM
 
 # pad pattern tuning
 Array get_pad_pattern(kind: int, built_in: bool = false)
@@ -259,7 +264,8 @@ Haptics.has_trigger_rumble()
 ```
 
 Godot has no API for them, so this needs the optional
-[HapticsTriggers GDExtension](./gdextension) (Windows and macOS, copy it to
+[HapticsTriggers GDExtension](./gdextension) (Windows and macOS; Linux for
+Bluetooth pads with hidraw access, experimental; copy it to
 `res://addons/HapticsTriggers/`). Without it, trigger values are ignored. An
 engine with `Input.start_joy_trigger_vibration` is used instead when present
 (a reference draft of that API is in [docs/engine-pr](./docs/engine-pr); it is
@@ -282,6 +288,21 @@ again when focus returns. The first `has_adaptive_triggers()` or
 `set_trigger_*()` call switches on the extension's DualSense driver; a game
 that never calls them never opens a DualSense from the extension.
 Experimental: built, but not yet checked on a DualSense.
+
+**DualSense HD haptics (experimental).** Over USB the DualSense's voice-coil
+actuators are driven like speakers, through the pad's own audio device. The
+extension opens that device only (never the game's output) when asked:
+
+```gdscript
+Haptics.pad_hd_haptics = true                            # every Kind and rumble_steps() on the actuators
+Haptics.play_hd_haptics(preload("res://haptics/thud.wav"))   # a hand-made signal, left / right channels
+```
+
+With `pad_hd_haptics` each pulse becomes a tone (strong motor about 100 Hz,
+weak about 200 Hz) instead of the pad's rumble emulation. `play_hd_haptics()`
+takes an uncompressed WAV (import with compression *Disabled*). Over
+Bluetooth, or without the extension, both fall back to normal rumble /
+return `false`. Not yet checked on a DualSense.
 
 **Hardware pass.** The example project's **Checklist** tab walks the checks of
 [roadmap section 4](./docs/HAPTICS_ROADMAP.md#4-hardware-pass) and saves a

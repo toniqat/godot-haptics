@@ -96,6 +96,9 @@ the Xbox pad on Windows; Linux and macOS experimental.
 
 ## 6. Linux trigger rumble
 
+Implemented (2026-12-18) as designed: SDL's HIDAPI Xbox One driver on Linux only, `ubuntu-latest` in `build-triggers`.
+Not built on Linux locally yet (first CI run) and not run on a Linux machine.
+
 The extension runs no HIDAPI driver for Xbox pads, so Linux has no trigger rumble. Route:
 
 - **Bluetooth** (Xbox One S / Series): the pad is a HID device (`hid-microsoft` or `xpadneo`), so SDL's HIDAPI Xbox
@@ -104,12 +107,16 @@ The extension runs no HIDAPI driver for Xbox pads, so Linux has no trigger rumbl
 - **USB**: the pad speaks GIP, not HID; the kernel `xpad` driver owns it and HIDAPI needs libusb plus detaching
   `xpad`, which would take the pad away from the engine. Not done.
 - **Permissions**: hidraw nodes are root-only unless a udev rule grants access (Steam installs one). Without access
-  `has_trigger_rumble()` stays false; the README gives the rule.
+  `has_trigger_rumble()` stays false; the gdextension README gives the rule.
 - CI: add `ubuntu-latest` to `build-triggers` (`linux.x86_64`), with `libudev-dev`.
 
 Experimental: no Linux machine to check it.
 
 ## 7. DualSense HD haptics
+
+Implemented (2026-12-18) as designed, with `pad_hd_haptics` (off by default) routing the sequencer's steps to
+`hd_rumble()`. Built on Windows (WASAPI), checked headless without a pad (no device found, calls return false, WAV
+conversion right); Checklist has an HD section.
 
 The DualSense's voice-coil actuators are driven by audio: over USB the pad is a 4-channel 48 kHz audio device and
 channels 3 and 4 go to the left and right actuators. Bluetooth uses a proprietary encoding: **USB only**.
@@ -138,8 +145,8 @@ Pad gyro, accelerometer, LED and touchpad are input features already in the engi
 2. ~~Test builds workflow (section 3).~~ Written; Windows and iOS Xcode export checked locally, first CI run pending.
 3. Hardware pass with the Xbox pad and both phones, pattern tuning (section 4).
 4. ~~Godot 3 desktop rumble (section 5).~~ Implemented; check on the Xbox pad in the same pass.
-5. Linux trigger rumble (section 6).
-6. DualSense HD haptics (section 7).
+5. ~~Linux trigger rumble (section 6).~~ Implemented; first Linux build in CI pending.
+6. ~~DualSense HD haptics (section 7).~~ Implemented; needs a DualSense.
 
 ## Sources
 

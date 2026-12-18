@@ -22,8 +22,8 @@ extends Node
 ## only where the engine's own joypad driver supports rumble. Trigger rumble
 ## (Xbox impulse triggers) needs the optional HapticsTriggers GDExtension, or an
 ## engine with Input.start_joy_trigger_vibration; DualSense adaptive triggers
-## need the extension. Calls with nowhere to go are silent no-ops, so you never
-## need to guard.
+## and HD haptics need the extension. Calls with nowhere to go are silent
+## no-ops, so you never need to guard.
 
 # Mirrors HapticsImpactStyle in ios/plugin/haptics/haptics.h and
 # HapticsImpactType.fromStyle on Android. Same int, either platform.
@@ -71,6 +71,14 @@ var pad_intensity: float = 1.0:
 ## Rumble every connected pad instead of only the last one used. For local
 ## multiplayer menus where any player may be holding the active pad.
 var rumble_all_pads: bool = false
+
+## Experimental. On a DualSense connected over USB, play pad patterns on its HD
+## actuators (through the pad's audio device, HapticsTriggers extension) instead
+## of the rumble emulation. Off by default: the first use opens an audio device.
+var pad_hd_haptics: bool = false:
+	set(value):
+		pad_hd_haptics = value
+		_hd_pads.clear()
 
 # Pad steps are [weak 0..1, strong 0..1, ms] or, with the trigger motors,
 # [weak, strong, ms, left_trigger, right_trigger]; a bare number is a rest of
@@ -149,6 +157,8 @@ var _ext: Object = null
 var _pad_patterns: Dictionary = _PAD_PATTERNS.duplicate(true)
 # device -> bool: every motor of this pad goes through the extension.
 var _ext_pads := {}
+# device -> bool: pad patterns go to this pad's HD actuators (pad_hd_haptics).
+var _hd_pads := {}
 var _warned: bool = false
 var _focused: bool = true
 var _source: int = _Source.NONE
@@ -241,6 +251,16 @@ func has_adaptive_triggers(device: int = -1) -> bool:
 	if target < 0 or not _enable_dualsense():
 		return false
 	return _ext.has_adaptive_triggers(target)
+
+
+## True when the pad (default: the one feedback goes to) is a DualSense on USB
+## whose HD actuators the HapticsTriggers extension can drive. Opens SDL's
+## audio subsystem in the extension on first call. Experimental.
+func has_hd_haptics(device: int = -1) -> bool:
+	var target := _pad if device < 0 else device
+	if target < 0 or _ext == null or not _ext.has_method("has_hd_haptics"):
+		return false
+	return _ext.has_hd_haptics(target)
 
 
 ## True when the native plugin is loaded at all, whatever the hardware reports.
@@ -443,6 +463,24 @@ func set_trigger_effect_raw(side: int, block: PackedByteArray) -> void:
 	_trigger_effect(side, block)
 
 
+# --- DualSense HD haptics -------------------------------------------------------
+
+## Plays a 16-bit or 8-bit PCM AudioStreamWAV on the DualSense's HD actuators:
+## left channel to the left actuator, right to the right (mono goes to both).
+## Haptic signals sit roughly between 40 and 300 Hz. Routed like play() (pad
+## only); returns false, doing nothing, without a DualSense on USB and the
+## extension. Replaces what the actuators play. Experimental.
+func play_hd_haptics(stream: AudioStreamWAV, device: int = -1) -> bool:
+	var target := _pad if device < 0 else device
+	if not enabled or not _focused or route() != Route.PAD or not has_hd_haptics(target):
+		return false
+	var channels := _wav_to_floats(stream)
+	if channels.is_empty():
+		return false
+	_sequences.erase(target)
+	return _ext.hd_play(target, channels[0], channels[1], stream.mix_rate)
+
+
 # --- pattern tuning ------------------------------------------------------------
 
 ## The pad steps play(kind) uses now, as a copy; with built_in, the shipped
@@ -520,6 +558,7 @@ func _use_pad(device: int) -> void:
 
 func _on_joy_connection_changed(device: int, connected: bool) -> void:
 	_ext_pads.erase(device)
+	_hd_pads.erase(device)
 	if connected:
 		if _pad < 0:
 			_pad = device
@@ -617,6 +656,10 @@ func _apply_step(target: int, step: Array) -> void:
 	strong *= pad_intensity
 	var left: float = step[3] * pad_intensity
 	var right: float = step[4] * pad_intensity
+	if _uses_hd(target):
+		# A rest is a tone at zero, which stops the actuators.
+		_ext.hd_rumble(target, weak, strong, ms)
+		return
 	if _uses_ext(target):
 		if weak <= 0.0 and strong <= 0.0 and left <= 0.0 and right <= 0.0:
 			_ext.stop(target)
@@ -643,6 +686,54 @@ func _uses_ext(device: int) -> bool:
 	if not _ext_pads.has(device):
 		_ext_pads[device] = _ext.is_available() and _ext.has_trigger_rumble(device)
 	return _ext_pads[device]
+
+
+# True when pad_hd_haptics is on and this pad has HD actuators. Cached per pad
+# until it reconnects or the setting changes.
+func _uses_hd(device: int) -> bool:
+	if not pad_hd_haptics or device < 0:
+		return false
+	if not _hd_pads.has(device):
+		_hd_pads[device] = has_hd_haptics(device)
+	return _hd_pads[device]
+
+
+# [left, right] PackedFloat32Arrays from 8 / 16-bit PCM, or [] for compressed
+# formats.
+static func _wav_to_floats(stream: AudioStreamWAV) -> Array:
+	if stream == null:
+		return []
+	var data := stream.data
+	var stereo := stream.stereo
+	var left := PackedFloat32Array()
+	var right := PackedFloat32Array()
+	match stream.format:
+		AudioStreamWAV.FORMAT_16_BITS:
+			var frames := data.size() / (4 if stereo else 2)
+			left.resize(frames)
+			right.resize(frames)
+			for i in frames:
+				if stereo:
+					left[i] = data.decode_s16(i * 4) / 32768.0
+					right[i] = data.decode_s16(i * 4 + 2) / 32768.0
+				else:
+					left[i] = data.decode_s16(i * 2) / 32768.0
+					right[i] = left[i]
+		AudioStreamWAV.FORMAT_8_BITS:
+			var frames := data.size() / (2 if stereo else 1)
+			left.resize(frames)
+			right.resize(frames)
+			for i in frames:
+				if stereo:
+					left[i] = data.decode_s8(i * 2) / 128.0
+					right[i] = data.decode_s8(i * 2 + 1) / 128.0
+				else:
+					left[i] = data.decode_s8(i) / 128.0
+					right[i] = left[i]
+		_:
+			push_warning("[Haptics] HD haptics need an uncompressed (8 or 16-bit PCM) AudioStreamWAV: set the import compression to Disabled.")
+			return []
+	return [left, right]
 
 
 # --- DualSense ------------------------------------------------------------------

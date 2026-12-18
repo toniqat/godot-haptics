@@ -1,6 +1,6 @@
-# HapticsTriggers: trigger rumble (Xbox One / Series impulse triggers) and
-# DualSense adaptive triggers for desktop Godot 4.5+, which the engine does not
-# expose. See README.md.
+# HapticsTriggers: trigger rumble (Xbox One / Series impulse triggers),
+# DualSense adaptive triggers and DualSense HD haptics for desktop Godot 4.5+,
+# which the engine does not expose. See README.md.
 #
 #   cmake -S gdextension -B build/triggers -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build/triggers --config Release
@@ -37,9 +37,13 @@ set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
-foreach(subsystem AUDIO VIDEO GPU RENDER CAMERA HAPTIC POWER DIALOG TRAY)
+foreach(subsystem VIDEO GPU RENDER CAMERA HAPTIC POWER DIALOG TRAY)
     set(SDL_${subsystem} OFF CACHE BOOL "" FORCE)
 endforeach()
+# Audio: DualSense HD haptics write to the pad's USB audio device. Started only
+# on first use (src/haptics_triggers.cpp, ensure_audio). On Linux SDL loads
+# PipeWire / PulseAudio / ALSA at run time; their headers are needed to build.
+set(SDL_AUDIO ON CACHE BOOL "" FORCE)
 set(SDL_JOYSTICK ON CACHE BOOL "" FORCE)
 set(SDL_SENSOR ON CACHE BOOL "" FORCE)
 set(SDL_HIDAPI ON CACHE BOOL "" FORCE)
