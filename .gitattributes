@@ -1,1 +1,3 @@
 docs/engine-pr/*.patch -text
+# Shell scripts run under bash on the Windows runner too: keep LF.
+*.sh text eol=lf
