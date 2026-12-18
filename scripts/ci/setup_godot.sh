@@ -49,11 +49,23 @@ case "$TARGET" in
 esac
 FILES="$FILES version.txt"
 
+# extract <zip> <dest> [members...]: unzip, or Python where there is no unzip
+# (Git Bash on the Windows runner).
+extract() {
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q -o "$1" "${@:3}" -d "$2"
+    else
+        python -c 'import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+z.extractall(sys.argv[2], sys.argv[3:] or None)' "$@"
+    fi
+}
+
 # Editor
 if [ ! -e "$CACHE_DIR/$EDITOR_BIN" ]; then
     echo ">> Downloading $EDITOR_ZIP"
     curl -fL --retry 3 -o "$CACHE_DIR/$EDITOR_ZIP" "$BASE_URL/$EDITOR_ZIP"
-    unzip -q -o "$CACHE_DIR/$EDITOR_ZIP" -d "$CACHE_DIR"
+    extract "$CACHE_DIR/$EDITOR_ZIP" "$CACHE_DIR"
     rm "$CACHE_DIR/$EDITOR_ZIP"
 fi
 chmod +x "$CACHE_DIR/$EDITOR_BIN" 2>/dev/null || true
@@ -69,7 +81,7 @@ if [ "$missing" = 1 ]; then
     curl -fL --retry 3 -o "$CACHE_DIR/$TPZ" "$BASE_URL/$TPZ"
     members=""
     for f in $FILES; do members="$members templates/$f"; done
-    unzip -q -o "$CACHE_DIR/$TPZ" $members -d "$CACHE_DIR"
+    extract "$CACHE_DIR/$TPZ" "$CACHE_DIR" $members
     rm "$CACHE_DIR/$TPZ"
 fi
 
