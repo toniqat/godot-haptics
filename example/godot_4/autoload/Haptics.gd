@@ -74,7 +74,7 @@ var rumble_all_pads: bool = false
 
 # Pad steps are [weak 0..1, strong 0..1, ms] or, with the trigger motors,
 # [weak, strong, ms, left_trigger, right_trigger]; a bare number is a rest of
-# that many ms. Starting values from docs/HAPTICS_ROADMAP.md, to be tuned on
+# that many ms. Untuned starting values (roadmap section 4), to be tuned on
 # hardware (the example project's Tuner tab). set_pad_pattern() overrides them
 # at run time.
 const _PAD_PATTERNS := {

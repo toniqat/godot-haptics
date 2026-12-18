@@ -1,6 +1,6 @@
 # Hardware results
 
-Reports from the hardware pass ([roadmap section 7](../HAPTICS_ROADMAP.md#7-test-matrix)).
+Reports from the hardware pass ([roadmap section 4](../HAPTICS_ROADMAP.md#4-hardware-pass)).
 
 ## How to make one
 

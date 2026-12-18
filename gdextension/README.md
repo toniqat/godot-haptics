@@ -149,4 +149,4 @@ so SDL reports them for every pad WGI treats as a gamepad (Xbox 360 included).
 main motors simply go through the extension, which drives them correctly.
 
 Built and export-checked on Windows (MSVC, one exported symbol). Unverified on
-hardware (roadmap section 7).
+hardware (roadmap section 4).

@@ -1,6 +1,6 @@
 extends ScrollContainer
 
-## Hardware checklist from docs/HAPTICS_ROADMAP.md section 7. Each check has
+## Hardware checklist from docs/HAPTICS_ROADMAP.md section 4. Each check has
 ## the buttons that exercise it and a result; Save writes a Markdown report
 ## (environment, pads, results, notes) to user:// and the clipboard. Copy the
 ## file to docs/hardware-results/ to keep it with the repository.

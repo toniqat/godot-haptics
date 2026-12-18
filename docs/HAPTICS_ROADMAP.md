@@ -1,177 +1,61 @@
 # Haptics roadmap
 
 Plan for taking this fork from "mobile haptics" to "haptics on every platform Godot ships to": iOS, Android and
-desktop (Windows, macOS, Linux) with a gamepad connected. Written 2026-12-17 against `main` at `75cf71c`, updated
-the same day after sections 2, 3, 5 and 6 were implemented (status in section 9).
+desktop (Windows, macOS, Linux) with a gamepad connected. First written 2026-12-17, compressed on 2026-12-18 after an
+interview on what is left: finished work is summarised in section 1 and documented where it lives (README, DEVELOP,
+[gdextension/README](../gdextension/README.md)).
 
 **Supported engines.** Godot 4.5+ for everything. The mobile plugins also still build for 3.x and 4.0 - 4.4 (Android
-v1 below 4.2, v2 from 4.2; iOS `.gdip` for all), and desktop pad rumble works on older 4.x only where the engine's
-own joypad driver supports it.
+v1 below 4.2, v2 from 4.2; iOS `.gdip` for all). Desktop pad rumble on Godot 3 is planned (section 5).
 
-## 1. Where the fork stands
+## 1. Done
 
-Forked from [kyoz/godot-haptics](https://github.com/kyoz/godot-haptics) at `9ee831f` (support: godot 4.7). Commits
-on top:
+Forked from [kyoz/godot-haptics](https://github.com/kyoz/godot-haptics) at `9ee831f`.
 
-| Commit | What |
-|---|---|
-| `52753af` | The full native feedback surface on both platforms (the real change, see below) |
-| `60bc794` | Upstream funding links dropped |
-| `75cf71c` | CI builds only the versions named in `BUILD_VERSIONS` (default 4.5), curl instead of wget, action versions bumped |
-| `dd7ed22` | Section 2: WARNING waveform gaps, CI / `build.env` default versions 4.5 and 4.7 |
-| `98011a1` | Section 3: desktop / pad rumble in the Godot 4 autoload |
-| `6e7edf6` | Section 5: Android plugin v2 for 4.2+, v1 kept below; example project on 4.5 |
-| `e4d02ce` | Section 6: CoreHaptics (AHAP, accurate `is_supported()`) on iOS 13+, Android `waveform()` |
-| `801316b` | Section 6: trigger rumble (HapticsTriggers GDExtension + engine PR draft) |
-| `1fc125a` | Section 6: DualSense adaptive triggers (extension + autoload), `set_pad_pattern()` for tuning |
-| `7ee834f` | Section 7 tooling: example Tuner and Checklist tabs, `docs/hardware-results` |
-
-### Feature surface
-
-| | Upstream | This fork |
-|---|---|---|
-| Impact | `light` / `medium` / `heavy` | + `soft` / `rigid` (iOS 13+, nearest fixed style below) |
-| Intensity | none | `impact(style, intensity)`, 0..1 |
-| Selection tick | none | `selection()`: `UISelectionFeedbackGenerator`; Android `EFFECT_TICK` on API 29+ |
-| Notification | none | `notify_success` / `notify_warning` / `notify_error` (Android waveforms from Capacitor) |
-| Capability | none | `is_supported()`; Android also `has_amplitude_control()` |
-| Warm up | none | `prepare()` (iOS; no-op on Android) |
-
-### Quality changes
-
-- iOS: generators are cached and pre-warmed. Upstream allocated one per call, which threw the warm-up away and made
-  the first haptic of a session late. Every call runs on the main thread.
-- Android: one `play()` funnel for every waveform; amplitude scaling never turns an audible pulse into silence;
-  nothing runs without a vibrator.
-- GDScript: a high-level `play(Kind)` layer that absorbs the `enabled` toggle, the platform check and a
-  `Input.vibrate_handheld` fallback when the plugin is missing. Self-initialising (`_ready`), `init()` idempotent.
-
-## 2. Known issues (fix first)
-
-All done (`dd7ed22`, `98011a1`, `6e7edf6`, `e4d02ce`); kept for the record.
-
-| # | Issue | Where | Fix |
+| Area | What | Commits | Documented in |
 |---|---|---|---|
-| 1 | `WARNING` waveform has no gaps: every amplitude is 255, so the 40 / 50 ms rests also vibrate and the three pulses become one ~230 ms buzz (copied as is from Capacitor) | `HapticsNotificationType.java` | Amplitudes `{0, 255, 0, 255, 0, 255}` |
-| 2 | Android plugin is the v1 format (`.gdap`, `org.godotengine.plugin.v1`), deprecated since Godot 4.2 | `android/` | Migrate to v2 (section 5) |
-| 3 | CI default `BUILD_VERSIONS` is 4.5, the consuming project runs 4.7 | `.github/workflows/release.yml` | Default to the version actually shipped |
-| 4 | `build.env` defaults (`DEFAULT_*_TEMPLATE`) still 3.5.2 | `build.env` | Align with the CI default |
-| 5 | iOS `is_supported()` is a heuristic (any iPhone = true, including ones without a Taptic Engine) | `haptics.mm` | Document only; the accurate query needs CoreHaptics (section 6) |
-| 6 | The wrapper states "every call is a silent no-op on desktop" | `autoload/godot_4/Haptics.gd` | Replaced by the desktop backend (section 3) |
+| Mobile feedback surface | soft / rigid, intensity, selection, notifications, `is_supported()`, `prepare()`, cached generators, `play(Kind)` layer | `52753af` | README "Usage", "API" |
+| Known issues | WARNING waveform gaps, CI / `build.env` default versions 4.5 and 4.7 | `dd7ed22` | |
+| Desktop pad rumble | Router (last input device), per-pad sequencer, `rumble()` / `rumble_steps()` / `stop()`, safety stops, `pad_intensity` | `98011a1` | README "Gamepads and desktop" |
+| Android plugin v2 | v2 editor addon for 4.2+, v1 kept below, built against Maven `godot:4.2.0.stable` | `6e7edf6` | DEVELOP "Workflow" |
+| CoreHaptics | AHAP (`play_ahap()`), body `rumble_steps()` as AHAP, accurate `is_supported()`, weak link; Android `waveform()` | `e4d02ce` | README "Platform notes" |
+| Trigger rumble | HapticsTriggers GDExtension (Windows WGI, macOS GameController) | `801316b` | gdextension/README |
+| DualSense adaptive triggers | SDL's HIDAPI PS5 driver in the extension, helpers in the autoload, `set_pad_pattern()` | `1fc125a` | gdextension/README "DualSense" |
+| Test tooling | Example **Tuner** and **Checklist** tabs, `docs/hardware-results` | `7ee834f` | [hardware-results](hardware-results/README.md) |
 
-## 3. Desktop gamepad rumble (main work)
+## 2. Decisions (2026-12-18)
 
-Done in `98011a1` as designed below; trigger values per step were added later (section 6).
-
-### Why no native code is needed
-
-Godot already has `Input.start_joy_vibration(device, weak, strong, duration)` and `Input.stop_joy_vibration(device)`.
-Since Godot 4.5 joypads on Windows, macOS and Linux go through SDL3, so Xbox, DualShock 4, DualSense and Switch Pro
-rumble work from the engine alone. Before 4.5 desktop rumble was uneven (Windows: XInput pads only). The desktop
-backend is therefore GDScript only, in `autoload/godot_4/Haptics.gd`, and needs Godot 4.5+. The Godot 3 wrapper stays
-mobile only.
-
-### Design
-
-**Backends.** Replace the `_mobile` early return with a router:
-
-```
-play(kind)
-  -> not enabled: return
-  -> _route():
-       PAD     -> _pad_play(kind)      # Input.start_joy_vibration
-       MOBILE  -> plugin / vibrate_handheld fallback (unchanged)
-       NONE    -> return
-```
-
-`_route()` picks by the last input device: a joypad event last = PAD (also on a phone with a pad connected), a touch
-/ key / mouse event last = MOBILE on iOS / Android, NONE on desktop. Tracked in `_input()` (`InputEventJoypadButton`,
-`InputEventJoypadMotion` past a dead zone, `InputEventScreenTouch`, key, mouse).
-
-**Target pad.** The device id of the last joypad event. `Input.joy_connection_changed` drops a disconnected pad
-and stops its rumble. Option: `rumble_all_pads` for local multiplayer menus.
-
-**Kind patterns.** A pad rumble is (weak 0..1, strong 0..1, ms). Multi-pulse kinds are a list of steps, a step
-with both motors at 0 being a rest. Starting values (tune on hardware):
-
-| Kind | Steps (weak, strong, ms) |
+| Topic | Decision |
 |---|---|
-| SELECT | (0.25, 0.0, 25) |
-| LIGHT | (0.4, 0.0, 40) |
-| MEDIUM | (0.5, 0.3, 60) |
-| HEAVY | (0.6, 0.9, 110) |
-| SOFT | (0.35, 0.15, 90) |
-| RIGID | (0.0, 0.8, 35) |
-| SUCCESS | (0.5, 0.2, 50), rest 70, (0.3, 0.0, 40) |
-| WARNING | (0.6, 0.3, 50), rest 60, (0.6, 0.3, 50), rest 60, (0.6, 0.3, 50) |
-| ERROR | (0.3, 0.3, 40), rest 50, (0.4, 1.0, 120) |
+| Next step | Test builds for the hardware pass, then the pass itself, then the new scope below |
+| Test builds | All in GitHub Actions: Windows exe, Android debug APK, iOS **unsigned** IPA installed by sideloading (Sideloadly / AltStore with a free Apple ID, reinstall every 7 days) |
+| Engine patch (`docs/engine-pr`) | **Not submitted.** Kept as a reference draft; the GDExtension is the shipped route. The autoload keeps preferring the engine API if Godot ever adds one |
+| DualSense (adaptive triggers, HD haptics) | Shipped, labelled **experimental** until checked on a pad. No DualSense on hand |
+| New scope | Godot 3 desktop rumble, Linux trigger rumble, DualSense HD haptics: all implemented, marked experimental where no hardware can check them (no Linux machine, no DualSense) |
 
-**Sequencer.** `start_joy_vibration` plays one pulse, so multi-step kinds need a small sequencer: one running
-sequence per pad, driven by `_process` time (not `SceneTreeTimer`, so a new call cancels cleanly). A new `play()`
-on the same pad replaces the running sequence. Rests call `stop_joy_vibration`.
+## 3. Test builds (next)
 
-**Low-level gameplay API.** `Kind` is UI-shaped. Combat feel (hit taken, parry, heavy landing) needs direct control:
+A workflow separate from `release.yml`, run by hand (`workflow_dispatch`), that exports the example project
+(`example/godot_4`) on Godot 4.5 and uploads one artifact per platform:
 
-```gdscript
-func rumble(weak: float, strong: float, ms: int) -> void   # one pulse, routed like play()
-func rumble_steps(steps: Array) -> void                    # custom sequence, same format as the table
-func stop() -> void                                        # stop every pad
-```
+| Platform | Runner | Steps | Artifact |
+|---|---|---|---|
+| Windows | `windows-latest` | Build HapticsTriggers, copy into `addons/HapticsTriggers/bin`, export a new "Windows Desktop" preset headless | `haptics-example-windows.zip` (exe + pck + dll) |
+| Android | `ubuntu-latest` | Build the v2 AAR into `addons/Haptics/bin`, install the Android build template, generate a debug keystore, export the Android preset as a debug APK (Gradle build) | `haptics-example.apk` |
+| iOS | `macos-latest` | Build the iOS plugin into `example/godot_4/ios/plugins`, export the Xcode project, `xcodebuild archive` with signing off, pack `Payload/*.app` into an IPA | `haptics-example-unsigned.ipa` |
 
-On mobile `rumble()` maps to the plugin's `impact(style, intensity)`, style picked by the dominant motor and length.
+Notes:
+- The Android preset exports an AAB today (`gradle_build/export_format=1`); the test build needs an APK
+  (`export_format=0`), set on the command line or in a second preset.
+- The iOS preset's Team ID is a placeholder. An unsigned export still needs a value Godot accepts; signing happens
+  in the sideloading tool.
+- Export templates for 4.5 are downloaded in the job (and cached).
 
-**Settings.** `enabled` (exists), `pad_intensity` 0..1 (multiplies both motors), and the caller persists both.
+## 4. Hardware pass
 
-**Safety.**
-- Stop every pad on `NOTIFICATION_APPLICATION_FOCUS_OUT`, on `NOTIFICATION_PAUSED` when the autoload does not
-  process while paused, and on `_exit_tree`.
-- Never pass duration 0 (infinite in Godot); clamp to at least 1 ms and at most a cap (2 s).
-- `is_supported()` on desktop = a pad is connected. Godot 4.5 has no "this pad has motors" query; engines with
-  `Input.has_joy_vibration` are asked, so a pad without motors does not count there.
-
-### Size
-
-About 150 - 250 lines of GDScript, one to two days. The cost is the hardware pass (section 7).
-
-## 4. Godot 3
-
-Out of scope for desktop: no SDL3 there, rumble on Windows is XInput only. Keep the Godot 3 wrapper in step with the
-mobile API changes and the section 2 fixes only.
-
-## 5. Android plugin v2 migration
-
-Done in `6e7edf6`. As built: one manifest per format (`android/app/src/v1|v2`), picked with `-PgodotPluginApi`; the
-v2 AAR compiles against `org.godotengine:godot:4.2.0.stable` from Maven Central, so one
-`android-plugin-v2-godot-4.2+.zip` (an `addons/Haptics` editor addon) serves every 4.2+ version; 3.x / 4.0 / 4.1 keep
-the per-version v1 zips.
-
-1. Manifest meta-data prefix `org.godotengine.plugin.v1` -> `org.godotengine.plugin.v2`.
-2. Delete `Haptics.gdap`; package as a v2 plugin (an `EditorExportPlugin` addon that ships the AAR), per the Godot
-   4.2+ Android plugin docs.
-3. The constructor already uses `getActivity()`, which v2 requires.
-4. Update `scripts/android/*` and the README install steps. v2 targets Godot 4.2+, so 3.x / 4.0 / 4.1 keep a v1
-   build or are dropped from `build.env`.
-
-## 6. Beyond the engine API (optional, large)
-
-Only if a game needs them; each is weeks, not days.
-
-Status: CoreHaptics done (`e4d02ce`): weak-linked by compiling for iOS 10 and leaving it out of the `.gdip`, with
-`play_ahap()` and body `rumble_steps()` as AHAP. Trigger rumble done twice over (`801316b`): the
-[HapticsTriggers GDExtension](../gdextension) (Windows WGI, macOS GameController; Linux impossible without HIDAPI)
-and a [draft engine patch](engine-pr) the autoload will prefer once merged; the patch builds on `master` and passes
-the class reference check (Windows, see its README). DualSense adaptive triggers done (`1fc125a`) in the same
-extension: SDL's HIDAPI PS5 driver, switched on at first use, sends trigger-only effect reports next to the engine's
-SDL; resistance, weapon and vibration helpers in the autoload. DualSense HD haptics (audio-driven) not started.
-
-| Feature | Why the engine is not enough | Route |
-|---|---|---|
-| Trigger rumble (Xbox impulse triggers, DualSense) | SDL3 has `SDL_RumbleGamepadTriggers`; Godot does not expose it | GDExtension linking SDL3, or an engine PR |
-| DualSense adaptive triggers | Not in SDL's portable API | `SDL_SendGamepadEffect` through the PS5 HIDAPI driver in the extension (done) |
-| DualSense HD haptics | Driven by the pad's audio channel, not by reports | Platform audio routing; not planned |
-| Custom iOS waveforms (AHAP), accurate `is_supported()` | Needs CoreHaptics | Weak-link `CoreHaptics.framework` (a strong link crashes at launch on iOS 12). As built: compiled for iOS 10 so every reference is weak, and kept **out** of the `.gdip`, which would list it as required |
-
-## 7. Test matrix
+Run the **Checklist** tab on each cell, save reports to [hardware-results](hardware-results), tune `_PAD_PATTERNS`
+with the **Tuner** tab and paste the result into the autoload. Hardware on hand: Xbox pad on Windows, Android and iOS
+phones.
 
 | Platform | Pads | Connection |
 |---|---|---|
@@ -181,51 +65,82 @@ SDL; resistance, weapon and vibration helpers in the autoload. DualSense HD hapt
 | Android | phone body; a pad over Bluetooth | |
 | iOS | phone body; a pad over Bluetooth | |
 
-Check per cell: every `Kind` is felt and distinct, multi-pulse kinds keep their rests, a new call cancels the old one,
-focus loss stops rumble, unplugging mid-rumble is clean.
-
-Known risks to confirm: DualSense over Bluetooth has reduced features in some stacks; Steam Input (when on) presents
-pads as XInput, so rumble goes through Steam; `start_joy_vibration` for a pad on Android / iOS was not verified.
-
-Added by section 5 / 6. Checked headless on Godot 4.5 (Windows): the scripts compile, the example runs, the
-extension loads and starts SDL, and step / AHAP conversion is right. Nothing has run on a device or with a pad yet:
+Per cell: every `Kind` is felt and distinct, multi-pulse kinds keep their rests, a new call cancels the old one, focus
+loss stops rumble, unplugging mid-rumble is clean.
 
 | Area | Check |
 |---|---|
-| Android v2 | 4.5 and 4.7 export with the addon enabled; plugin found (`Engine.has_singleton("Haptics")`); `VIBRATE` merged |
-| iOS CoreHaptics | iOS 12 device launches (weak link); iOS 13+ `play_ahap`, body `rumble_steps` timing; background / foreground restarts the engine |
-| HapticsTriggers, Windows | Xbox Series over USB and Bluetooth: triggers, triggers + motors together, Godot input unaffected (no RawInput loss), two identical pads map to the right devices |
-| HapticsTriggers, macOS | Same, plus the duplicate Objective-C class warning stays harmless |
-| CI | First tagged build of the v2 zip, the iOS lib with CoreHaptics, the extension on `windows-latest` / `macos-latest` |
-| DualSense adaptive triggers | USB and Bluetooth, Windows and macOS: resistance / weapon / vibration felt, main rumble still plays and does not clear them, off / stop / focus loss release them, lightbar and player lights after the first effect |
-| Engine patch | Xbox Series with the patched editor (`docs/engine-pr`): triggers alone, with the main motors, focus loss |
+| Android v2 | Plugin found (`Engine.has_singleton("Haptics")`), `VIBRATE` merged, every Kind and `waveform()` felt |
+| iOS CoreHaptics | iOS 13+ `play_ahap`, body `rumble_steps` timing, background / foreground restarts the engine; iOS 12 launches if a device exists |
+| HapticsTriggers, Windows | Xbox Series over USB and Bluetooth: triggers, triggers + motors together, Godot input unaffected, two identical pads map to the right devices |
+| Pad on a phone | `start_joy_vibration` for a Bluetooth pad on Android / iOS (not verified yet) |
+| Godot 3 desktop | Xbox pad on Windows with the Godot 3 example (section 5) |
+| Untestable here | macOS, Linux, every DualSense check: stay experimental |
 
-Tooling: the example project's **Checklist** tab runs these checks and saves a Markdown report (keep them in
-[hardware-results](hardware-results)); the **Tuner** tab edits `_PAD_PATTERNS` live and exports the result. Hardware
-on hand: Xbox pad on Windows, Android and iOS phones; no DualSense yet.
+Known risks: DualSense over Bluetooth has reduced features in some stacks; Steam Input (when on) presents pads as
+XInput, so rumble goes through Steam.
+
+## 5. Godot 3 desktop rumble
+
+Port the Godot 4 pad backend (router, sequencer, `rumble()` / `rumble_steps()` / `stop()`, safety stops,
+`pad_intensity`, `rumble_all_pads`) to `autoload/godot_3/Haptics.gd` with Godot 3 syntax. No trigger rumble, no
+adaptive triggers (no GDExtension there).
+
+What the engine gives on Godot 3: `Input.start_joy_vibration` drives XInput pads on Windows (Xbox; DualShock /
+DualSense only through Steam Input or DS4Windows), evdev force feedback on Linux, and the IOKit force feedback API on
+macOS (pads with a force feedback driver only). The README states that matrix instead of "mobile only". Checked with
+the Xbox pad on Windows; Linux and macOS experimental.
+
+## 6. Linux trigger rumble
+
+The extension runs no HIDAPI driver for Xbox pads, so Linux has no trigger rumble. Route:
+
+- **Bluetooth** (Xbox One S / Series): the pad is a HID device (`hid-microsoft` or `xpadneo`), so SDL's HIDAPI Xbox
+  One driver can reach it through hidraw. Enable that driver on Linux only, for trigger rumble only, and send the main
+  motors of that pad through the extension too (one writer per pad, as with WGI on Windows).
+- **USB**: the pad speaks GIP, not HID; the kernel `xpad` driver owns it and HIDAPI needs libusb plus detaching
+  `xpad`, which would take the pad away from the engine. Not done.
+- **Permissions**: hidraw nodes are root-only unless a udev rule grants access (Steam installs one). Without access
+  `has_trigger_rumble()` stays false; the README gives the rule.
+- CI: add `ubuntu-latest` to `build-triggers` (`linux.x86_64`), with `libudev-dev`.
+
+Experimental: no Linux machine to check it.
+
+## 7. DualSense HD haptics
+
+The DualSense's voice-coil actuators are driven by audio: over USB the pad is a 4-channel 48 kHz audio device and
+channels 3 and 4 go to the left and right actuators. Bluetooth uses a proprietary encoding: **USB only**.
+
+Design, in the HapticsTriggers extension:
+- Turn on the SDL audio subsystem in the extension's static SDL (WASAPI, CoreAudio, PulseAudio / PipeWire behind one
+  API). The engine's own audio is untouched; the game keeps its normal output device.
+- Find the pad's audio device by name ("Wireless Controller" / "DualSense"), open it as 4 channels, write silence
+  to channels 1 and 2 and the haptic signal to 3 and 4.
+- API: `play_hd(device, AudioStreamWAV or PackedFloat32Array left, right)`, `stop_hd(device)`, `has_hd_haptics()`.
+  The autoload adds `play_hd_haptics(stream)` and renders `rumble_steps()` as a low-frequency signal (around
+  100 - 200 Hz) when the target pad is a DualSense over USB, so every Kind can use the actuators.
+- Matching the audio device to a joypad: by order among DualSenses on USB, as the extension already does for
+  identical pads; with one pad (the usual case) there is nothing to match.
+
+Experimental: no DualSense to check it.
 
 ## 8. Not haptics, for reference
 
-Pad gyro, accelerometer, LED and touchpad are input features already in the engine (Godot 4.7: `Input.has_joy_motion_sensors`,
-`set_joy_motion_sensors_enabled`, `get_joy_gyroscope`, `get_joy_accelerometer`, `get_joy_gravity`, manual calibration,
-`set_joy_light`; 4.8 adds automatic calibration and the touchpad API). Windows, macOS, Linux and iOS; not Android.
-Nothing to add to this plugin. If a shared "pad features" helper is wanted later, it can reuse the last-pad tracking
-from section 3.
+Pad gyro, accelerometer, LED and touchpad are input features already in the engine (Godot 4.7: motion sensors,
+`set_joy_light`; 4.8 adds automatic calibration and the touchpad API). Nothing to add to this plugin.
 
 ## 9. Order
 
-1. ~~Section 2 fixes (WARNING waveform, CI / build.env versions).~~ Done.
-2. ~~Section 3 desktop backend + low-level API, README "Desktop" section, the example project gets a pad test screen.~~
-   Done.
-3. Section 7 hardware pass, pattern tuning. **Next**: tooling is in place (Checklist / Tuner tabs), start with the
-   Xbox pad on Windows and the phones, then paste the tuned `_PAD_PATTERNS`.
-4. ~~Section 5 Android v2 migration.~~ Done.
-5. Section 6: CoreHaptics, trigger rumble and DualSense adaptive triggers done; the engine patch builds. Submit it
-   after the Xbox pass (mind Godot's AI disclosure rule, see `docs/engine-pr`). DualSense needs a pad to verify.
+1. ~~Compress this roadmap, record the decisions.~~ Done.
+2. Test builds workflow (section 3).
+3. Hardware pass with the Xbox pad and both phones, pattern tuning (section 4).
+4. Godot 3 desktop rumble (section 5); checked on the Xbox pad in the same pass.
+5. Linux trigger rumble (section 6).
+6. DualSense HD haptics (section 7).
 
 ## Sources
 
 - [Godot docs: Controllers, gamepads, and joysticks](https://docs.godotengine.org/en/latest/tutorials/inputs/controllers_gamepads_joysticks.html) (SDL3 since 4.5, `start_joy_vibration`)
-- [Godot docs 4.7: Controller features](https://docs.godotengine.org/en/4.7/tutorials/inputs/controller_features.html), [4.8](https://docs.godotengine.org/en/4.8/tutorials/inputs/controller_features.html)
-- [Godot docs 4.4: Android plugins](https://docs.godotengine.org/en/4.4/tutorials/platform/android/android_plugin.html) (v1 deprecated, v2 migration)
+- [Godot docs 4.7: Controller features](https://docs.godotengine.org/en/4.7/tutorials/inputs/controller_features.html)
+- [Godot docs 4.4: Android plugins](https://docs.godotengine.org/en/4.4/tutorials/platform/android/android_plugin.html)
 - [SDL3: SDL_RumbleGamepad](https://wiki.libsdl.org/SDL3/SDL_RumbleGamepad), [SDL_RumbleJoystickTriggers](https://dyn.manpages.debian.org/unstable/libsdl3-doc/SDL_RumbleJoystickTriggers.3.en.html)

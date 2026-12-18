@@ -261,11 +261,12 @@ Haptics.has_trigger_rumble()
 Godot has no API for them, so this needs the optional
 [HapticsTriggers GDExtension](./gdextension) (Windows and macOS, copy it to
 `res://addons/HapticsTriggers/`). Without it, trigger values are ignored. An
-engine with `Input.start_joy_trigger_vibration` (draft in
-[docs/engine-pr](./docs/engine-pr)) is used instead when present.
+engine with `Input.start_joy_trigger_vibration` is used instead when present
+(a reference draft of that API is in [docs/engine-pr](./docs/engine-pr); it is
+not being submitted upstream).
 
-**DualSense adaptive triggers.** Resistance, a weapon-style break and
-trigger vibration, through the same extension:
+**DualSense adaptive triggers (experimental).** Resistance, a weapon-style
+break and trigger vibration, through the same extension:
 
 ```gdscript
 Haptics.set_trigger_weapon(Haptics.Trigger.RIGHT, 0.3, 0.6, 1.0)   # start, end, strength
@@ -279,11 +280,11 @@ controller's 10 zones and 8 strength steps. An effect stays until replaced:
 `stop()`, focus loss, pause, exit and `enabled = false` release it, so set it
 again when focus returns. The first `has_adaptive_triggers()` or
 `set_trigger_*()` call switches on the extension's DualSense driver; a game
-that never calls them never opens a DualSense from the extension. Not yet
-checked on hardware.
+that never calls them never opens a DualSense from the extension.
+Experimental: built, but not yet checked on a DualSense.
 
 **Hardware pass.** The example project's **Checklist** tab walks the checks of
-[roadmap section 7](./docs/HAPTICS_ROADMAP.md#7-test-matrix) and saves a
+[roadmap section 4](./docs/HAPTICS_ROADMAP.md#4-hardware-pass) and saves a
 Markdown report; keep reports in [docs/hardware-results](./docs/hardware-results).
 
 **Godot 3** stays mobile only: no SDL3 there, and desktop rumble on Windows is

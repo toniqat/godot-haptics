@@ -2,8 +2,9 @@
 
 A draft patch for [godotengine/godot](https://github.com/godotengine/godot) that
 exposes the trigger motors SDL3 already drives, so that the
-[HapticsTriggers GDExtension](../../gdextension) is no longer needed. Not
-submitted. The Haptics autoload already detects the API
+[HapticsTriggers GDExtension](../../gdextension) is no longer needed. **Not
+submitted, and not planned to be** (decision 2026-12-18): it stays here as a
+reference, and the GDExtension is the supported route. The Haptics autoload already detects the API
 (`Input.has_method("start_joy_trigger_vibration")`) and prefers it over the
 extension, so nothing changes here when it lands.
 
@@ -75,7 +76,7 @@ Checked on 2026-12-17 (Windows 11, MSVC 14.5, editor build
 | Example project with the Haptics autoload | `_engine_triggers` detected; `has_joy_trigger_vibration`, `start_` / `stop_joy_trigger_vibration` and `rumble_steps` with trigger values run without errors (no pad connected) |
 | Xbox Series pad | not yet: run the example's Checklist tab with this build |
 
-## Before submitting
+## Before submitting (if that decision changes)
 
 0. Godot's `CONTRIBUTING.md` requires AI-authored contributions to say so: a
    🤖 at the start of the PR title and an "AI disclosure" note in the
