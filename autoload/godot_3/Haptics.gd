@@ -138,7 +138,7 @@ func _ready() -> void:
 	# its end (or be stopped) when the tree pauses.
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	set_process(false)
-	var err := Input.connect("joy_connection_changed", self, "_on_joy_connection_changed")
+	var err: int = Input.connect("joy_connection_changed", self, "_on_joy_connection_changed")
 	if err != OK and err != ERR_INVALID_PARAMETER:
 		push_warning("[Haptics] Could not watch joypad connections (%s)." % err)
 	init()
@@ -214,7 +214,7 @@ func get_pad() -> int:
 
 ## Where the next play() / rumble() would go. A Route value.
 func route() -> int:
-	var pad_active := _source == _Source.PAD or (_source == _Source.NONE and not _mobile)
+	var pad_active: bool = _source == _Source.PAD or (_source == _Source.NONE and not _mobile)
 	if pad_active and _pad >= 0:
 		return Route.PAD
 	if _mobile:
