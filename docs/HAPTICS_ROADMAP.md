@@ -82,6 +82,9 @@ XInput, so rumble goes through Steam.
 
 ## 5. Godot 3 desktop rumble
 
+Implemented (2026-12-18); not yet run on Godot 3 or on a pad. The Godot 3 example gets every Kind, a rumble sequence
+and a route / pad status line.
+
 Port the Godot 4 pad backend (router, sequencer, `rumble()` / `rumble_steps()` / `stop()`, safety stops,
 `pad_intensity`, `rumble_all_pads`) to `autoload/godot_3/Haptics.gd` with Godot 3 syntax. No trigger rumble, no
 adaptive triggers (no GDExtension there).
@@ -132,9 +135,9 @@ Pad gyro, accelerometer, LED and touchpad are input features already in the engi
 ## 9. Order
 
 1. ~~Compress this roadmap, record the decisions.~~ Done.
-2. Test builds workflow (section 3).
+2. ~~Test builds workflow (section 3).~~ Written; Windows and iOS Xcode export checked locally, first CI run pending.
 3. Hardware pass with the Xbox pad and both phones, pattern tuning (section 4).
-4. Godot 3 desktop rumble (section 5); checked on the Xbox pad in the same pass.
+4. ~~Godot 3 desktop rumble (section 5).~~ Implemented; check on the Xbox pad in the same pass.
 5. Linux trigger rumble (section 6).
 6. DualSense HD haptics (section 7).
 

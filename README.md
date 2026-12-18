@@ -6,7 +6,7 @@
   <br>
 </h1>
 
-<h4 align="center">Godot plugin for native haptics on iOS and Android, and gamepad rumble on every platform (Godot 4.5+). Godot 3 &amp; 4.</h4>
+<h4 align="center">Godot plugin for native haptics on iOS and Android, and gamepad rumble on every platform. Godot 3 &amp; 4.</h4>
 
 > **Fork of [kyoz/godot-haptics](https://github.com/kyoz/godot-haptics)** (MIT © Kyoz).
 > Upstream exposes three effects — `light` / `medium` / `heavy`, all
@@ -106,7 +106,7 @@ Haptics.enabled = false
 ```
 
 On desktop, and on a phone with a pad in the player's hands, the same calls
-rumble the gamepad instead (Godot 4 only, see [Gamepads](#gamepads-and-desktop)).
+rumble the gamepad instead (see [Gamepads](#gamepads-and-desktop)).
 Calls with nowhere to go are silent no-ops, so you never need to guard.
 
 For gameplay feel (hit taken, parry, heavy landing) drive the motors directly:
@@ -129,7 +129,6 @@ enum Kind { SELECT, LIGHT, MEDIUM, HEAVY, SOFT, RIGID, SUCCESS, WARNING, ERROR }
 void play(kind: int)          # the call game code should use
 var  enabled: bool            # player-facing toggle (persist it yourself)
 
-# Godot 4 only
 var  pad_intensity: float     # 0..1, scales both pad motors (persist it yourself)
 var  rumble_all_pads: bool    # rumble every connected pad, not just the last used
 ```
@@ -165,7 +164,7 @@ bool is_supported()            # device can produce haptics
 bool has_plugin()              # native plugin is loaded at all
 void prepare()                 # warm the Taptic Engine (no-op on Android)
 
-# gamepad / raw motors (Godot 4 only)
+# gamepad / raw motors (trigger rumble: Godot 4 only)
 void rumble(weak: float, strong: float, ms: int)   # one pulse, routed like play()
 void rumble_steps(steps: Array)                    # [[weak, strong, ms(, left, right)], rest_ms, ...]
 void rumble_triggers(left: float, right: float, ms: int)  # trigger motors (HapticsTriggers extension)
@@ -183,7 +182,7 @@ void set_trigger_vibration(side, start: float, amplitude: float, frequency: int)
 void set_trigger_off(side = Trigger.BOTH)
 void set_trigger_effect_raw(side, block: PackedByteArray)   # 11-byte firmware block
 
-# pad pattern tuning (Godot 4)
+# pad pattern tuning
 Array get_pad_pattern(kind: int, built_in: bool = false)
 void  set_pad_pattern(kind: int, steps: Array)     # same step format as rumble_steps()
 void  reset_pad_patterns(kind: int = -1)           # -1: every Kind
@@ -220,10 +219,11 @@ waveform on Android.
 
 # Gamepads and desktop
 
-Godot 4 only, and needs **Godot 4.5+** on desktop: since 4.5 joypads on
-Windows, macOS and Linux go through SDL3, so Xbox, DualShock 4, DualSense and
-Switch Pro rumble work from the engine alone (`Input.start_joy_vibration`).
-No native plugin is involved; nothing to install beyond the autoload.
+Best on **Godot 4.5+**: since 4.5 joypads on Windows, macOS and Linux go
+through SDL3, so Xbox, DualShock 4, DualSense and Switch Pro rumble work from
+the engine alone (`Input.start_joy_vibration`). No native plugin is involved;
+nothing to install beyond the autoload. Godot 3 has the same pad API with
+fewer pads, see [below](#godot-3).
 
 **Routing.** Feedback goes to whatever the player last touched. A joypad button
 or a stick / trigger past a dead zone selects that pad. A key, mouse click,
@@ -287,8 +287,22 @@ Experimental: built, but not yet checked on a DualSense.
 [roadmap section 4](./docs/HAPTICS_ROADMAP.md#4-hardware-pass) and saves a
 Markdown report; keep reports in [docs/hardware-results](./docs/hardware-results).
 
-**Godot 3** stays mobile only: no SDL3 there, and desktop rumble on Windows is
-XInput only.
+## Godot 3
+
+The Godot 3 autoload has the same routing, patterns, sequencer, safety stops
+and pad API (`rumble()`, `rumble_steps()`, `stop()`, `pad_intensity`,
+`rumble_all_pads`, `get_pad_pattern()` / `set_pad_pattern()`). Godot 3 has no
+SDL3, so what rumbles depends on its own joypad drivers:
+
+| | Rumbles | Does not |
+|---|---|---|
+| Windows | XInput pads (Xbox 360 / One / Series) | DualShock, DualSense, Switch Pro (unless Steam Input or a wrapper presents them as XInput) |
+| Linux | Pads whose kernel driver supports force feedback (evdev `FF_RUMBLE`: `xpad`, `hid-sony`, `hid-nintendo`) | |
+| macOS | Pads with a force feedback driver (IOKit) | Most pads: Apple's GameController pads are not force feedback devices to Godot 3 |
+
+No trigger rumble, no adaptive triggers (no GDExtension in Godot 3).
+`is_supported()` counts any connected pad. Not yet checked on hardware: the
+Xbox pad on Windows is in the next pass; Linux and macOS stay experimental.
 
 # Platform notes
 
