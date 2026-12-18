@@ -82,7 +82,7 @@ XInput, so rumble goes through Steam.
 
 ## 5. Godot 3 desktop rumble
 
-Implemented (2026-12-18); not yet run on Godot 3 or on a pad. The Godot 3 example gets every Kind, a rumble sequence
+Implemented (2026-12-18); runs on Godot 3.6 (headless smoke test), not yet run with a pad. The Godot 3 example gets every Kind, a rumble sequence
 and a route / pad status line.
 
 Port the Godot 4 pad backend (router, sequencer, `rumble()` / `rumble_steps()` / `stop()`, safety stops,
