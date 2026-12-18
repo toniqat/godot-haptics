@@ -53,6 +53,8 @@ Notes:
 
 ## 4. Hardware pass
 
+Every remaining check, as a tick list in run order: [CHECKLIST.md](CHECKLIST.md).
+
 Run the **Checklist** tab on each cell, save reports to [hardware-results](hardware-results), tune `_PAD_PATTERNS`
 with the **Tuner** tab and paste the result into the autoload. Hardware on hand: Xbox pad on Windows, Android and iOS
 phones.
@@ -140,6 +142,8 @@ Pad gyro, accelerometer, LED and touchpad are input features already in the engi
 `set_joy_light`; 4.8 adds automatic calibration and the touchpad API). Nothing to add to this plugin.
 
 ## 9. Order
+
+Nothing is left to implement; what remains is verification, tracked in [CHECKLIST.md](CHECKLIST.md).
 
 1. ~~Compress this roadmap, record the decisions.~~ Done.
 2. ~~Test builds workflow (section 3).~~ Written; Windows and iOS Xcode export checked locally, first CI run pending.
