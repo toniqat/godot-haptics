@@ -1,0 +1,186 @@
+name: Test builds
+
+# Exports the example project (example/godot_4) for the hardware pass
+# (docs/HAPTICS_ROADMAP.md section 3): a Windows build with the HapticsTriggers
+# extension, a debug APK, and an unsigned IPA to sideload (Sideloadly,
+# AltStore). Run by hand from the Actions tab.
+
+on:
+  workflow_dispatch:
+    inputs:
+      godot:
+        description: 'Godot version (a stable release, also listed in build.env)'
+        required: false
+        default: '4.5'
+
+env:
+  GODOT_VERSION: ${{ github.event.inputs.godot || '4.5' }}
+  PROJECT: example/godot_4
+
+jobs:
+  windows:
+    name: Windows (Xbox pad)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - uses: actions/cache@v4
+        with:
+          path: .cache/godot
+          key: godot-${{ env.GODOT_VERSION }}-windows
+
+      - name: Install Godot and templates
+        run: ./scripts/ci/setup_godot.sh "$GODOT_VERSION" windows
+
+      - name: Build HapticsTriggers
+        run: |
+          cmake -S gdextension -B gdextension/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build gdextension/build --config Release --parallel
+          mkdir -p "$PROJECT/addons/HapticsTriggers/bin"
+          cp gdextension/addon/HapticsTriggers/bin/* "$PROJECT/addons/HapticsTriggers/bin/"
+
+      - name: Export
+        run: |
+          mkdir -p out/windows
+          "$GODOT" --headless --path "$PROJECT" --import
+          "$GODOT" --headless --path "$PROJECT" --export-debug "Windows Desktop" "$PWD/out/windows/HapticsExample.exe"
+          ls -l out/windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haptics-example-windows
+          path: out/windows
+          retention-days: 14
+          if-no-files-found: error
+
+  android:
+    name: Android (debug APK)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - uses: actions/cache@v4
+        with:
+          path: .cache/godot
+          key: godot-${{ env.GODOT_VERSION }}-android
+
+      - name: Install Godot and templates
+        run: ./scripts/ci/setup_godot.sh "$GODOT_VERSION" android
+
+      - name: Build the Haptics plugin (v2) into the example
+        run: ./scripts/android/build.sh "$GODOT_VERSION"
+
+      - name: Editor settings and debug keystore
+        run: |
+          minor=$(echo "$GODOT_VERSION" | cut -d. -f1,2)
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-$minor.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US"
+          {
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$RUNNER_TEMP/debug.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
+          } >> "$GITHUB_ENV"
+
+      - name: Export
+        run: |
+          # The preset exports an AAB; a phone wants an APK.
+          sed -i 's/^gradle_build\/export_format=.*/gradle_build\/export_format=0/' "$PROJECT/export_presets.cfg"
+          mkdir -p out/android
+          "$GODOT" --headless --path "$PROJECT" --import
+          "$GODOT" --headless --path "$PROJECT" --install-android-build-template
+          "$GODOT" --headless --path "$PROJECT" --export-debug "Android" "$PWD/out/android/haptics-example.apk"
+          ls -l out/android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haptics-example-android
+          path: out/android/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  ios:
+    name: iOS (unsigned IPA)
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install SCons
+        run: python -m pip install scons
+
+      - uses: actions/cache@v4
+        with:
+          path: .cache/godot
+          key: godot-${{ env.GODOT_VERSION }}-ios
+
+      - name: Install Godot and templates
+        run: ./scripts/ci/setup_godot.sh "$GODOT_VERSION" ios
+
+      - name: Build the Haptics plugin into the example
+        run: |
+          ./scripts/ios/build.sh "$GODOT_VERSION"
+          ls -R "$PROJECT/ios/plugins/haptics"
+
+      - name: Export the Xcode project
+        run: |
+          # Project only: Godot would otherwise sign and archive itself.
+          cfg="$PROJECT/export_presets.cfg"
+          sed -i '' '/^\[preset.1.options\]/a\
+          application/export_project_only=true
+          ' "$cfg"
+          mkdir -p out/xcode
+          "$GODOT" --headless --path "$PROJECT" --import
+          "$GODOT" --headless --path "$PROJECT" --export-debug "iOS" "$PWD/out/xcode/HapticsExample.ipa"
+          ls -l out/xcode
+
+      - name: Archive without signing, pack the IPA
+        run: |
+          cd out/xcode
+          xcodebuild -list -project HapticsExample.xcodeproj
+          xcodebuild archive \
+            -project HapticsExample.xcodeproj \
+            -scheme HapticsExample \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/HapticsExample.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/HapticsExample.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/ipa/Payload/"
+          mkdir -p ../ios
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/out/ios/haptics-example-unsigned.ipa" Payload)
+          ls -l ../ios
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haptics-example-ios
+          path: out/ios/*.ipa
+          retention-days: 14
+          if-no-files-found: error

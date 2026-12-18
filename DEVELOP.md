@@ -8,6 +8,7 @@ Just install [requirements](#requirements) tools and make sure it work. The rest
   - [Requirements](#requirements)
   - [Project Structure](#project-structure)
   - [Workflow](#workflow)
+  - [Test builds](#test-builds)
   - [Scripts](#scripts)
     - [Android](#android-scripts)
     - [iOS](#ios-scripts)
@@ -35,7 +36,7 @@ Just install [requirements](#requirements) tools and make sure it work. The rest
     ├── ios/            - iOS plugin
     ├── gdextension/    - HapticsTriggers: desktop trigger rumble (CMake, see its README)
     ├── autoload/       - Autoload file to load Singleton plugin
-    ├── scripts/        - Scripts to install, build, release for Android/iOS
+    ├── scripts/        - Scripts to install, build, release for Android/iOS (scripts/ci: CI helpers)
     ├── example/        - Example of how to use the plugin
     ├── docs/           - Roadmap, engine PR draft (docs/engine-pr)
     ├── .cache/         - Cache folder to download building templates, headers
@@ -80,6 +81,24 @@ Then run:
 The plugin will build and also copy to the example, just export the ios project (make sure to check the plugin in export preset)
 
 And done, everything is ready to test :)
+
+## Test builds
+
+`.github/workflows/test-builds.yml` exports the Godot 4 example for the
+hardware pass. Run it from the Actions tab (*Test builds* > *Run workflow*,
+optional Godot version, default 4.5). It uploads three artifacts:
+
+| Artifact | What | Install |
+|---|---|---|
+| `haptics-example-windows` | exe with the HapticsTriggers DLL next to it | unzip and run |
+| `haptics-example-android` | debug APK, signed with a throwaway debug key | `adb install -r haptics-example.apk`, or copy to the phone |
+| `haptics-example-ios` | unsigned IPA (debug) | sign and install with Sideloadly or AltStore and a free Apple ID; the profile expires after 7 days, then install again |
+
+[`scripts/ci/setup_godot.sh`](./scripts/ci/setup_godot.sh) downloads the
+editor and keeps only the export templates the platform needs (cached per
+version). The iOS job exports the Xcode project only and archives it with
+signing off; the Android job switches the preset from AAB to APK. Both edits
+happen on the runner, not in the repository.
 
 ## Scripts
 
