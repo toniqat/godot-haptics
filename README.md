@@ -19,6 +19,7 @@
 <p align="center">
   <a href="#about">About</a> •
   <a href="#installation">Installation</a> •
+  <a href="#auto-update">Auto update</a> •
   <a href="#usage">Usage</a> •
   <a href="#api">API</a> •
   <a href="#gamepads-and-desktop">Gamepads</a> •
@@ -48,13 +49,23 @@ Download the iOS plugin from the releases page (match your Godot version) and
 extract it to `your_project/ios/plugins`, then enable `Haptics` in the iOS
 export preset.
 
+## Godot 4.2+: the addon
+
+Download `haptics-<version>.zip` from the releases page and extract it at your
+project root. You get `res://addons/Haptics/` (editor plugin, the `Haptics`
+autoload script, the Android AAR) and `res://addons/HapticsTriggers/` (optional
+desktop trigger rumble, see [Gamepads](#gamepads-and-desktop); delete the folder
+if you do not want it). Enable `Haptics` in *Project Settings > Plugins*. That:
+
+- registers the `Haptics` autoload (`res://addons/Haptics/Haptics.gd`), unless
+  the project already has an autoload of that name;
+- puts the AAR into Android exports. There is no checkbox in the export preset,
+  and one zip works on every 4.2+ version;
+- adds the opt-in [auto update](#auto-update).
+
 ## Android
 
-**Godot 4.2+ (plugin v2).** Download `android-plugin-v2-godot-4.2+.zip` and
-extract it at your project root, so you get `res://addons/Haptics/`. Enable
-`Haptics` in *Project Settings > Plugins*. That is what puts the AAR into
-Android exports; there is no checkbox in the export preset. One zip works on
-every 4.2+ version.
+**Godot 4.2+ (plugin v2).** The addon above is all there is to install.
 
 **Godot 3.x, 4.0, 4.1 (plugin v1).** Download `android-template-<version>.zip`
 for your exact Godot version, extract it to `your_project/android/plugins`,
@@ -67,10 +78,44 @@ to tick it yourself.
 
 ## Autoload
 
-Copy the [autoload script](./autoload) for your Godot version into your project
-and register it as an autoload named `Haptics`. It self-initialises in `_ready()`;
-`init()` remains available and idempotent if you prefer to control when plugins
-come up.
+With the Godot 4.2+ addon the autoload is registered for you. Otherwise (Godot 3,
+4.0, 4.1, or a project without the addon) copy the [autoload script](./autoload)
+for your Godot version into your project and register it as an autoload named
+`Haptics`. It self-initialises in `_ready()`; `init()` remains available and
+idempotent if you prefer to control when plugins come up.
+
+## Auto update
+
+Godot 4.2+, with the addon enabled. Off by default: tick
+*Project Settings > Haptics > Auto Update* (`haptics/auto_update`) and restart
+the editor.
+
+When on, 5 seconds after the editor starts the plugin reads the latest GitHub
+release of this repository. If it is newer than the installed version
+(`res://addons/Haptics/plugin.cfg`), it downloads and installs it without
+asking: one line in the Output panel, no dialog, no editor restart.
+
+| Folder | Updated |
+|---|---|
+| `res://addons/Haptics/` | always |
+| `res://addons/HapticsTriggers/` | when the folder exists |
+| `res://ios/plugins/haptics/` | when the folder exists and the release has a build for the editor's Godot version |
+
+Good to know:
+
+- The folders are replaced: files a release no longer has are deleted, local
+  edits in them are lost.
+- Scripts and the AAR are used right away, a library the editor has loaded
+  (HapticsTriggers) from the next editor start.
+- An autoload script you copied elsewhere is not updated. Point the autoload at
+  `res://addons/Haptics/Haptics.gd` instead.
+- Android plugin v1 (`android/plugins`, Godot below 4.2) is not updated.
+- Network failures are silent. A failed install warns once and is tried again
+  after the next check.
+- GitHub is asked at most once every 6 hours per machine, and at the same
+  editor start as the other toniqat plugins (Cine Sequencer); the starts in
+  between use the cached answer. Nothing runs in command line (`--headless`)
+  exports.
 
 # Usage
 

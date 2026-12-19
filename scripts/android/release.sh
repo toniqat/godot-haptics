@@ -14,7 +14,9 @@ echo ">> Init release folder..."
 mkdir -p $RELEASE_FOLDER
 
 # Godot 4.2+ (plugin v2): one AAR serves every version, so it is built once
-# and released as a version-free addon zip.
+# and released as a version-free addon zip: the editor addon (plugin, updater),
+# the Godot 4 autoload as Haptics.gd and the AAR. The publish job of
+# .github/workflows/release.yml merges it into haptics-<version>.zip.
 V2_BUILT=0
 
 # Build template for all versions (or provided version)
@@ -33,7 +35,8 @@ for version in "${BUILD_VERSIONS[@]}"; do
 
         STAGE=$(mktemp -d)
         mkdir -p $STAGE/addons/$ADDON_NAME/bin
-        cp ${ANDROID_ADDON_DIR}/plugin.cfg ${ANDROID_ADDON_DIR}/export_plugin.gd $STAGE/addons/$ADDON_NAME/
+        cp ${ANDROID_ADDON_DIR}/plugin.cfg ${ANDROID_ADDON_DIR}/*.gd $STAGE/addons/$ADDON_NAME/
+        cp autoload/godot_4/Haptics.gd $STAGE/addons/$ADDON_NAME/Haptics.gd
         cp $AAR_OUTPUT_PATH/app-release.aar $STAGE/addons/$ADDON_NAME/bin/${ADDON_NAME}-release.aar
         ROOT=$(pwd)
         (cd $STAGE && zip -r $ROOT/$RELEASE_FOLDER/android-plugin-v2-godot-4.2+.zip addons)

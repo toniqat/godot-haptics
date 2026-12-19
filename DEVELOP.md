@@ -9,6 +9,7 @@ Just install [requirements](#requirements) tools and make sure it work. The rest
   - [Project Structure](#project-structure)
   - [Workflow](#workflow)
   - [Test builds](#test-builds)
+  - [Releasing](#releasing)
   - [Scripts](#scripts)
     - [Android](#android-scripts)
     - [iOS](#ios-scripts)
@@ -32,7 +33,7 @@ Just install [requirements](#requirements) tools and make sure it work. The rest
 ```
 .
 └── root/
-    ├── android/        - Android plugin (v1 + v2 builds, android/addon = v2 editor addon)
+    ├── android/        - Android plugin (v1 + v2 builds, android/addon = Godot 4.2+ editor addon: AAR export, autoload, auto update)
     ├── ios/            - iOS plugin
     ├── gdextension/    - HapticsTriggers: desktop trigger rumble (CMake, see its README)
     ├── autoload/       - Autoload file to load Singleton plugin
@@ -52,7 +53,7 @@ The Android plugin builds in one of two formats, picked from the Godot version:
 
 | Godot | Format | Built against | Output |
 |---|---|---|---|
-| 4.2+ | v2: editor addon (`android/addon/Haptics/`) + AAR | `org.godotengine:godot:4.2.0.stable` from Maven Central (`ANDROID_V2_GODOT_LIB` in `build.env`) | one `android-plugin-v2-godot-4.2+.zip` for every 4.2+ version |
+| 4.2+ | v2: editor addon (`android/addon/Haptics/`) + AAR | `org.godotengine:godot:4.2.0.stable` from Maven Central (`ANDROID_V2_GODOT_LIB` in `build.env`) | one `android-plugin-v2-godot-4.2+.zip` for every 4.2+ version (a release merges it into `haptics-<version>.zip`, see [Releasing](#releasing)) |
 | 3.x, 4.0, 4.1 | v1: AAR + `Haptics.gdap` | the per-version `godot-lib*.aar` (`install.sh`) | `android-template-<version>.zip` |
 
 Gradle takes the format as `-PgodotPluginApi=v1|v2`; the only difference is the
@@ -64,7 +65,7 @@ Coding android plugin in `./android` folder, then run:
 ./scripts/android/build.sh <version>
 ```
 
-For 4.2+ this copies the addon and the AAR into `example/godot_4/addons/Haptics/`
+For 4.2+ this copies the addon (`plugin.cfg`, `*.gd`) and the AAR into `example/godot_4/addons/Haptics/`
 (the `bin/` folder is gitignored). For older versions it copies into the
 example's `android/plugins` if you have installed the Android build template.
 
@@ -99,6 +100,36 @@ editor and keeps only the export templates the platform needs (cached per
 version). The iOS job exports the Xcode project only and archives it with
 signing off; the Android job switches the preset from AAB to APK. Both edits
 happen on the runner, not in the repository.
+
+## Releasing
+
+1. Raise `version` in `android/addon/Haptics/plugin.cfg` (and the example's copy), commit.
+2. Tag the commit `v<version>` and push the tag.
+
+`.github/workflows/release.yml` then checks that the tag matches `plugin.cfg`,
+builds everything (Godot versions: `BUILD_VERSIONS` in the workflow) and
+publishes a GitHub Release with:
+
+| Asset | Content |
+|---|---|
+| `haptics-<version>.zip` | `addons/Haptics/` (`plugin.cfg`, `export_plugin.gd`, `updater.gd`, `autoload/godot_4/Haptics.gd` as `Haptics.gd`, the v2 AAR) and `addons/HapticsTriggers/` (Windows, macOS, Linux libraries) |
+| `ios-template-<godot>.zip` | `haptics/` for `ios/plugins`, one per Godot version |
+| `android-template-<godot>.zip` | plugin v1, only for versions below 4.2 |
+
+A run from the Actions tab (*Run workflow*) builds the same artifacts and
+publishes nothing.
+
+The editor auto update (`android/addon/Haptics/updater.gd`, off until the
+project setting `haptics/auto_update` is ticked) installs from those assets by
+name, so keep the names and the paths inside the zips. It compares the release
+tag with the installed `plugin.cfg` version: a release whose `plugin.cfg` is
+older than its tag would be installed at every check, hence the tag check.
+
+The update check is throttled through `toniqat_update_check.cfg` in the editor
+data folder, a file shared with godot-sequencer's updater
+(`addons/cine_sequencer/editor/updater.gd`). The "Shared throttle" block in
+both scripts (file name, keys, `CHECK_INTERVAL`, `is_due`, `round_open`) must
+stay the same: change one, change the other.
 
 ## Scripts
 

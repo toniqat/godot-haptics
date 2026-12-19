@@ -22,7 +22,7 @@ if is_android_v2 $BUILD_VERSION; then
     EXAMPLE_ADDON=$(get_example_path $BUILD_VERSION)/addons/${ANDROID_ADDON_NAME}
     echo ">> Copy addon to example: $EXAMPLE_ADDON"
     mkdir -p $EXAMPLE_ADDON/bin
-    cp ${ANDROID_ADDON_DIR}/plugin.cfg ${ANDROID_ADDON_DIR}/export_plugin.gd $EXAMPLE_ADDON/
+    cp ${ANDROID_ADDON_DIR}/plugin.cfg ${ANDROID_ADDON_DIR}/*.gd $EXAMPLE_ADDON/
     cp $AAR_OUTPUT_PATH/app-release.aar $EXAMPLE_ADDON/bin/${ANDROID_ADDON_NAME}-release.aar
     exit 0
 fi

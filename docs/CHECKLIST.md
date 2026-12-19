@@ -22,6 +22,14 @@ Nothing has run in GitHub Actions yet.
   - [ ] `build-triggers` on `ubuntu-latest`: first Linux build of HapticsTriggers (`linux.x86_64`, `libudev-dev`)
   - [ ] `build-triggers` on Windows and macOS still pass with the HD haptics (SDL audio) code
   - [ ] Android v1 / v2 and iOS jobs for 4.5 and 4.7
+  - [ ] On a tag `v<plugin.cfg version>`: `check-version` passes, `publish` creates the release with
+        `haptics-<version>.zip` (`addons/Haptics/` with `Haptics.gd`, `updater.gd` and the AAR,
+        `addons/HapticsTriggers/` with three libraries) and the `ios-template-*.zip` files
+- [ ] **Auto update** (needs two releases, or an install with a lowered `plugin.cfg` version)
+  - [ ] `haptics/auto_update` off: no request, nothing changes
+  - [ ] On: 5 s after editor start the Output panel says `[Haptics] updated to <version>`, the three
+        folders hold the release files, a second start asks nothing (`toniqat_update_check.cfg`)
+  - [ ] With Cine Sequencer in the same project: both check in the same editor start
 
 ## 2. Windows, Xbox pad (Godot 4)
 
