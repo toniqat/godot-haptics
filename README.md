@@ -9,10 +9,10 @@
 <h4 align="center">Godot plugin for native haptics on iOS and Android, and gamepad rumble on every platform. Godot 3 &amp; 4.</h4>
 
 > **Fork of [kyoz/godot-haptics](https://github.com/kyoz/godot-haptics)** (MIT © Kyoz).
-> Upstream exposes three effects — `light` / `medium` / `heavy`, all
+> Upstream exposes three effects - `light` / `medium` / `heavy`, all
 > `UIImpactFeedbackGenerator` on iOS. This fork adds the rest of the platform
 > feedback surface: **selection ticks, success / warning / error notifications,
-> the soft and rigid impact styles, variable intensity, and `prepare()`** — plus
+> the soft and rigid impact styles, variable intensity, and `prepare()`** - plus
 > a GDScript wrapper with a high-level `play(Kind)` API, an `enabled` toggle and
 > a `Input.vibrate_handheld` fallback.
 
@@ -29,7 +29,7 @@
 # About
 
 Godot's built-in `Input.vibrate_handheld()` produces one undifferentiated buzz.
-What a mobile UI actually wants is the platform's own feedback vocabulary — the
+What a mobile UI actually wants is the platform's own feedback vocabulary - the
 crisp tick when a value changes under your finger, the double-tap that means
 "that worked", the hard knock of a heavy impact. On iOS those come from
 `UIFeedbackGenerator`; on Android from tuned `VibrationEffect` waveforms.
@@ -92,7 +92,7 @@ Haptics.rigid()
 Haptics.impact(Haptics.STYLE_HEAVY, 0.4)   # intensity 0..1
 ```
 
-Warm the engine a beat before you expect feedback — the first haptic of a
+Warm the engine a beat before you expect feedback - the first haptic of a
 session is otherwise noticeably late:
 
 ```gdscript
@@ -137,7 +137,7 @@ var  pad_hd_haptics: bool     # Godot 4: DualSense on USB plays patterns on its 
 ## Low level
 
 ```gdscript
-# impact — UIImpactFeedbackGenerator / tuned waveforms
+# impact - UIImpactFeedbackGenerator / tuned waveforms
 void light()                                  # small, light elements colliding
 void medium()                                 # moderately sized elements
 void heavy()                                  # large, heavy elements
@@ -145,10 +145,10 @@ void soft()                                   # soft and diffuse    (iOS 13+)
 void rigid()                                  # hard and crisp      (iOS 13+)
 void impact(style: int, intensity: float)     # intensity 0..1      (iOS 13+ / Android 8+)
 
-# selection — UISelectionFeedbackGenerator / EFFECT_TICK
+# selection - UISelectionFeedbackGenerator / EFFECT_TICK
 void selection()
 
-# notification — UINotificationFeedbackGenerator / tuned waveforms
+# notification - UINotificationFeedbackGenerator / tuned waveforms
 void notify_success()
 void notify_warning()
 void notify_error()
@@ -187,10 +187,15 @@ void set_trigger_effect_raw(side, block: PackedByteArray)   # 11-byte firmware b
 bool has_hd_haptics(device: int = -1)
 bool play_hd_haptics(stream: AudioStreamWAV, device: int = -1)   # 8 / 16-bit PCM
 
-# pad pattern tuning
-Array get_pad_pattern(kind: int, built_in: bool = false)
-void  set_pad_pattern(kind: int, steps: Array)     # same step format as rumble_steps()
-void  reset_pad_patterns(kind: int = -1)           # -1: every Kind
+# pad pattern tables: one per actuator type
+enum Actuator { ERM, LINEAR }                      # spinning motors / linear and voice-coil actuators
+int  get_pad_actuator(device: int = -1)            # the table play() uses on this pad
+var  pad_actuator: int = -1                        # force one table for every pad; -1: detect per pad
+
+# pad pattern tuning (actuator -1: get reads the current pad's table, set / reset touch both)
+Array get_pad_pattern(kind: int, built_in: bool = false, actuator: int = -1)
+void  set_pad_pattern(kind: int, steps: Array, actuator: int = -1)   # same step format as rumble_steps()
+void  reset_pad_patterns(kind: int = -1, actuator: int = -1)         # -1: every Kind
 ```
 
 On a phone, `rumble()` and `rumble_steps()` play natively as one pattern, so
@@ -243,8 +248,29 @@ and rests (`_PAD_PATTERNS` in the autoload); multi-pulse kinds such as
 `WARNING` keep their gaps. A new call on the same pad replaces the running
 sequence. Steps advance on frames, so timings are quantised to the frame time
 (about 16 ms at 60 fps). The values are starting points to tune on hardware:
-the example project's **Tuner** tab edits them live and exports a new
-`_PAD_PATTERNS`, and `set_pad_pattern()` lets a game swap in its own.
+the example project's **Tuner** tab edits them live and exports new tables,
+and `set_pad_pattern()` lets a game swap in its own.
+
+**Capability groups.** Everything starts from the common denominator: two
+motor values and a duration, which every pad and every platform can play.
+`play()` and the styles use only that, so a `Kind` feels alike on any pad.
+Pads are then grouped by what they add, never by model:
+
+| Group | Pads | What it changes | Check |
+|---|---|---|---|
+| Baseline, spinning motors (`Actuator.ERM`) | Xbox, DualShock 4, most third-party pads, anything behind Steam Input | `_PAD_PATTERNS`, the default table | |
+| Linear / voice-coil actuators (`Actuator.LINEAR`) | DualSense, DualSense Edge, Switch Pro, Joy-Con, Switch 2 pads, Steam Deck, Steam Controller | `_PAD_PATTERNS_LINEAR`: shorter, slightly stronger pulses, since these actuators start and stop within a few ms | `get_pad_actuator()` |
+| Trigger motors | Xbox One / Series / Elite, "for Xbox" licensed pads | `rumble_triggers()` and the trigger values of a step; explicit calls only, no `Kind` uses them | `has_trigger_rumble()` |
+| Adaptive triggers | DualSense, DualSense Edge | `set_trigger_*()`; explicit calls only | `has_adaptive_triggers()` |
+| HD haptics | DualSense on USB | `pad_hd_haptics`, `play_hd_haptics()` | `has_hd_haptics()` |
+
+The actuator type is read from the pad's USB vendor / product id (its name on
+platforms that hide the ids), once per connection. Two cases it cannot see: a
+pad behind Steam Input or another XInput wrapper reports as an Xbox pad and
+gets the ERM table, and a third-party pad in Switch mode reports as a Switch
+Pro Controller and gets the LINEAR table although its motors spin. Set
+`pad_actuator` (for example from a settings screen) to force one table. The
+LINEAR table is untuned: no such pad was on hand (experimental).
 
 **Safety.** Every pad stops on focus loss, on app pause and when the autoload
 leaves the tree. A pulse is clamped to 1 ms .. 2 s (Godot reads 0 as infinite).
@@ -312,7 +338,8 @@ Markdown report; keep reports in [docs/hardware-results](./docs/hardware-results
 
 The Godot 3 autoload has the same routing, patterns, sequencer, safety stops
 and pad API (`rumble()`, `rumble_steps()`, `stop()`, `pad_intensity`,
-`rumble_all_pads`, `get_pad_pattern()` / `set_pad_pattern()`). Godot 3 has no
+`rumble_all_pads`, `get_pad_pattern()` / `set_pad_pattern()`, the two pattern
+tables and `get_pad_actuator()` / `pad_actuator`). Godot 3 has no
 SDL3, so what rumbles depends on its own joypad drivers:
 
 | | Rumbles | Does not |
@@ -330,7 +357,7 @@ Xbox pad on Windows is in the next pass; Linux and macOS stay experimental.
 **iOS.** `soft`, `rigid` and `impact()` intensity need iOS 13; on older
 versions they degrade to the nearest fixed-strength style rather than going
 silent. Generators are cached and pre-warmed, which is what makes `prepare()`
-meaningful — allocating a fresh generator per call (as upstream did) throws
+meaningful - allocating a fresh generator per call (as upstream did) throws
 away the warm-up every time. All calls are marshalled to the main thread.
 `is_supported()` is accurate on iOS 13+ (`CHHapticEngine` hardware
 capabilities); below that it is a heuristic (any iPhone). Calls on hardware
@@ -348,7 +375,7 @@ the next pattern restarts it.
 own `EFFECT_TICK` on API 29+ and a hand-rolled waveform below that. Impact and
 notification waveforms are adapted from
 [Capacitor's haptics plugin](https://github.com/ionic-team/capacitor-plugins).
-`prepare()` is a no-op — nothing to warm.
+`prepare()` is a no-op - nothing to warm.
 
 **Fallback.** With the autoload installed but the native plugin missing, calls
 fall back to `Input.vibrate_handheld()` and warn once. That exists so a
@@ -357,10 +384,10 @@ thing.
 
 # Contribute
 
-Build and release are automated — see [DEVELOP.md](./DEVELOP.md).
+Build and release are automated - see [DEVELOP.md](./DEVELOP.md).
 Push a tag and CI builds both platforms on their own runners.
 
 # License
 
-MIT © [Kyoz](mailto:banminkyoz@gmail.com) — original work.
+MIT © [Kyoz](mailto:banminkyoz@gmail.com) - original work.
 Fork modifications under the same license.

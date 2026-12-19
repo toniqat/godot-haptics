@@ -50,6 +50,13 @@ enum Kind {
 ## Where feedback goes right now. See route().
 enum Route { NONE, PAD, BODY }
 
+## The kind of vibration hardware in a pad, which picks the pattern table
+## play() uses. See get_pad_actuator().
+enum Actuator {
+	ERM,     ## spinning motors: Xbox, DualShock 4, most third-party pads. The default
+	LINEAR,  ## linear / voice-coil actuators: DualSense, Switch, Steam Deck
+}
+
 ## Turn this off from a settings screen and persist it yourself. The OS-level
 ## haptics switch is not readable from Godot, so this is the only toggle the
 ## player has inside the game. Turning it off stops what is playing.
@@ -63,10 +70,16 @@ var pad_intensity: float = 1.0 setget set_pad_intensity
 ## multiplayer menus where any player may be holding the active pad.
 var rumble_all_pads: bool = false
 
+## Forces one pattern table for every pad: an Actuator value, or -1 to detect
+## it per pad. For a pad the detection gets wrong: a third-party pad in Switch
+## mode has spinning motors but reports as a Switch Pro Controller.
+var pad_actuator: int = -1
+
 # Pad steps are [weak 0..1, strong 0..1, ms]; a bare number is a rest of that
 # many ms. Same values as the Godot 4 autoload: tune them there (the Godot 4
 # example's Tuner tab) and copy them here. set_pad_pattern() overrides them at
 # run time.
+# These are the Actuator.ERM patterns, the default for any pad.
 const _PAD_PATTERNS := {
 	Kind.SELECT: [[0.25, 0.0, 25]],
 	Kind.LIGHT: [[0.4, 0.0, 40]],
@@ -78,6 +91,39 @@ const _PAD_PATTERNS := {
 	Kind.WARNING: [[0.6, 0.3, 50], 60, [0.6, 0.3, 50], 60, [0.6, 0.3, 50]],
 	Kind.ERROR: [[0.3, 0.3, 40], 50, [0.4, 1.0, 120]],
 }
+
+# The same Kinds for Actuator.LINEAR pads. Linear and voice-coil actuators
+# start and stop within a few ms and have no spin-up, so pulses are shorter
+# and a little stronger than the spinning-motor ones; they play through the
+# pad's own two-channel rumble emulation, like every pattern here. Untuned:
+# no such pad on hand (experimental).
+const _PAD_PATTERNS_LINEAR := {
+	Kind.SELECT: [[0.5, 0.0, 12]],
+	Kind.LIGHT: [[0.6, 0.0, 20]],
+	Kind.MEDIUM: [[0.6, 0.5, 35]],
+	Kind.HEAVY: [[0.7, 1.0, 80]],
+	Kind.SOFT: [[0.0, 0.5, 70]],
+	Kind.RIGID: [[1.0, 0.0, 15]],
+	Kind.SUCCESS: [[0.6, 0.3, 30], 60, [0.5, 0.0, 25]],
+	Kind.WARNING: [[0.7, 0.4, 35], 60, [0.7, 0.4, 35], 60, [0.7, 0.4, 35]],
+	Kind.ERROR: [[0.4, 0.4, 30], 50, [0.5, 1.0, 90]],
+}
+
+# USB ids behind get_pad_actuator().
+const _VENDOR_SONY := 0x054C
+const _VENDOR_NINTENDO := 0x057E
+const _VENDOR_VALVE := 0x28DE
+# DualSense, DualSense Edge. Every other Sony pad (DualShock 3 / 4) is ERM.
+const _LINEAR_SONY := [0x0CE6, 0x0DF2]
+# Joy-Con (L), Joy-Con (R), Pro Controller, Charging Grip; Switch 2: Joy-Con 2
+# (R), Joy-Con 2 (L), Pro Controller. Other Nintendo ids (GameCube adapter) are
+# ERM.
+const _LINEAR_NINTENDO := [0x2006, 0x2007, 0x2009, 0x200E, 0x2066, 0x2067, 0x2069]
+# Steam's virtual pad: the real pad behind it is unknown, so ERM. Every other
+# Valve pad (Steam Deck, Steam Controller) is linear.
+const _VALVE_VIRTUAL := 0x11FF
+# Lower-case name fragments, for platforms that hide the USB ids (iOS, Android).
+const _LINEAR_NAMES := ["dualsense", "ps5 controller", "joy-con", "switch pro controller", "steam deck", "steam controller"]
 
 # duration_ms / amplitude for the Input.vibrate_handheld fallback used when the
 # native plugin is missing. Crude by design: this exists so a build without the
@@ -123,8 +169,14 @@ var _mobile: bool = false
 var _android: bool = false
 var _ahap: bool = false
 var _body_pattern: bool = false
-# Kind -> steps, the live pad patterns. Starts as a copy of _PAD_PATTERNS.
-var _pad_patterns: Dictionary = _PAD_PATTERNS.duplicate(true)
+# Actuator -> Kind -> steps, the live pad patterns. Start as copies of the
+# built-in tables.
+var _pad_patterns: Dictionary = {
+	Actuator.ERM: _PAD_PATTERNS.duplicate(true),
+	Actuator.LINEAR: _PAD_PATTERNS_LINEAR.duplicate(true),
+}
+# device -> Actuator, detected once per connection.
+var _actuators: Dictionary = {}
 var _warned: bool = false
 var _focused: bool = true
 var _source: int = _Source.NONE
@@ -207,6 +259,22 @@ func has_core_haptics() -> bool:
 	return _ahap
 
 
+## The Actuator type of the pad (default: the one feedback goes to), which
+## decides the pattern table play() uses on it. Detected from the pad's USB
+## ids, or its name where the platform hides them; pad_actuator overrides it.
+## A pad behind Steam Input or another XInput wrapper reports as an Xbox pad
+## (ERM), and so does a third-party pad in Switch mode report as LINEAR.
+func get_pad_actuator(device: int = -1) -> int:
+	if pad_actuator == Actuator.ERM or pad_actuator == Actuator.LINEAR:
+		return pad_actuator
+	var target: int = _pad if device < 0 else device
+	if target < 0:
+		return Actuator.ERM
+	if not _actuators.has(target):
+		_actuators[target] = _detect_actuator(target)
+	return _actuators[target]
+
+
 ## Device id of the pad feedback goes to, or -1 when none is connected.
 func get_pad() -> int:
 	return _pad
@@ -238,7 +306,7 @@ func play(kind: int) -> void:
 		return
 	match route():
 		Route.PAD:
-			_pad_play(_pad_patterns.get(kind, _pad_patterns[Kind.MEDIUM]), 1.0)
+			_pad_play_kind(kind, 1.0)
 		Route.BODY:
 			_body_play(kind)
 
@@ -253,7 +321,7 @@ func impact(style: int, intensity: float = 1.0) -> void:
 		return
 	match route():
 		Route.PAD:
-			_pad_play(_pad_patterns[_kind_for_style(style)], intensity)
+			_pad_play_kind(_kind_for_style(style), intensity)
 		Route.BODY:
 			if _plugin == null:
 				_fallback(_kind_for_style(style))
@@ -363,30 +431,37 @@ func stop_patterns() -> void:
 # --- pattern tuning ------------------------------------------------------------
 
 ## The pad steps play(kind) uses now, as a copy; with built_in, the shipped
-## ones whatever set_pad_pattern() did.
-func get_pad_pattern(kind: int, built_in: bool = false) -> Array:
-	var patterns: Dictionary = _PAD_PATTERNS if built_in else _pad_patterns
+## ones whatever set_pad_pattern() did. actuator picks the pattern table (an
+## Actuator value); the default -1 is the table of the pad feedback goes to.
+func get_pad_pattern(kind: int, built_in: bool = false, actuator: int = -1) -> Array:
+	var table: int = get_pad_actuator() if actuator < 0 else _tables(actuator)[0]
+	var patterns: Dictionary = _built_in(table) if built_in else _pad_patterns[table]
 	return patterns.get(kind, patterns[Kind.MEDIUM]).duplicate(true)
 
 
 ## Replaces the pad steps of one Kind (same step format as rumble_steps()).
-## For tuning, or for a game that wants its own feel. Not persisted.
-func set_pad_pattern(kind: int, steps: Array) -> void:
+## For tuning, or for a game that wants its own feel. Not persisted. actuator
+## limits it to one pattern table (an Actuator value); the default -1 sets
+## both, so the game's pattern plays on every pad.
+func set_pad_pattern(kind: int, steps: Array, actuator: int = -1) -> void:
 	if not _PAD_PATTERNS.has(kind):
 		push_warning("[Haptics] Unknown Kind %s." % kind)
 		return
 	if _normalise(steps, 1.0).empty():
 		push_warning("[Haptics] Ignoring an empty pattern for Kind %s." % kind)
 		return
-	_pad_patterns[kind] = steps.duplicate(true)
+	for table in _tables(actuator):
+		_pad_patterns[table][kind] = steps.duplicate(true)
 
 
-## Back to the built-in pad patterns: one Kind, or all with the default -1.
-func reset_pad_patterns(kind: int = -1) -> void:
-	if kind < 0:
-		_pad_patterns = _PAD_PATTERNS.duplicate(true)
-	elif _PAD_PATTERNS.has(kind):
-		_pad_patterns[kind] = _PAD_PATTERNS[kind].duplicate(true)
+## Back to the built-in pad patterns: one Kind, or all with the default -1;
+## one pattern table (an Actuator value), or both with the default -1.
+func reset_pad_patterns(kind: int = -1, actuator: int = -1) -> void:
+	for table in _tables(actuator):
+		if kind < 0:
+			_pad_patterns[table] = _built_in(table).duplicate(true)
+		elif _PAD_PATTERNS.has(kind):
+			_pad_patterns[table][kind] = _built_in(table)[kind].duplicate(true)
 
 
 ## Stops every pad and drops every running sequence. Called on focus loss,
@@ -429,6 +504,7 @@ func _use_pad(device: int) -> void:
 
 
 func _on_joy_connection_changed(device: int, connected: bool) -> void:
+	_actuators.erase(device)
 	if connected:
 		if _pad < 0:
 			_pad = device
@@ -443,7 +519,66 @@ func _on_joy_connection_changed(device: int, connected: bool) -> void:
 				break
 
 
+# --- actuator detection ---------------------------------------------------------
+
+func _detect_actuator(device: int) -> int:
+	return _classify(_usb_ids(device), Input.get_joy_name(device))
+
+
+# The Actuator type for a pad's [vendor, product] and name.
+func _classify(ids: Array, pad_name: String) -> int:
+	if ids[0] == _VENDOR_SONY:
+		return Actuator.LINEAR if ids[1] in _LINEAR_SONY else Actuator.ERM
+	if ids[0] == _VENDOR_NINTENDO:
+		return Actuator.LINEAR if ids[1] in _LINEAR_NINTENDO else Actuator.ERM
+	if ids[0] == _VENDOR_VALVE:
+		return Actuator.ERM if ids[1] == _VALVE_VIRTUAL else Actuator.LINEAR
+	var lower: String = pad_name.to_lower()
+	for part in _LINEAR_NAMES:
+		if part in lower:
+			return Actuator.LINEAR
+	return Actuator.ERM
+
+
+# [vendor, product] of a pad, [0, 0] when the platform does not give them.
+# Read from the GUID (SDL layout: vendor in bytes 4 - 5, product in bytes
+# 8 - 9, little-endian).
+func _usb_ids(device: int) -> Array:
+	return _guid_ids(Input.get_joy_guid(device))
+
+
+func _guid_ids(guid: String) -> Array:
+	if guid.length() == 32 and guid.is_valid_hex_number():
+		return [("0x" + guid.substr(10, 2) + guid.substr(8, 2)).hex_to_int(),
+			("0x" + guid.substr(18, 2) + guid.substr(16, 2)).hex_to_int()]
+	return [0, 0]
+
+# The built-in pattern table of an Actuator type.
+func _built_in(actuator: int) -> Dictionary:
+	return _PAD_PATTERNS_LINEAR if actuator == Actuator.LINEAR else _PAD_PATTERNS
+
+
+# The pattern tables an `actuator` argument names: both for -1.
+func _tables(actuator: int) -> Array:
+	if actuator < 0:
+		return [Actuator.ERM, Actuator.LINEAR]
+	return [Actuator.LINEAR if actuator == Actuator.LINEAR else Actuator.ERM]
+
+
 # --- sequencer ----------------------------------------------------------------
+
+# Plays a Kind on the pad(s) feedback goes to, each with the pattern table of
+# its own actuator type.
+func _pad_play_kind(kind: int, scale: float) -> void:
+	if not _focused:
+		return
+	var devices: Array = Input.get_connected_joypads() if rumble_all_pads else [_pad]
+	for device in devices:
+		if device < 0:
+			continue
+		var patterns: Dictionary = _pad_patterns[get_pad_actuator(device)]
+		_start_sequence(device, _normalise(patterns.get(kind, patterns[Kind.MEDIUM]), scale))
+
 
 func _pad_play(steps: Array, scale: float) -> void:
 	if not _focused:

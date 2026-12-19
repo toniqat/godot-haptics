@@ -14,9 +14,11 @@ Reports from the hardware pass ([roadmap section 4](../HAPTICS_ROADMAP.md#4-hard
 4. Copy it here, renamed to say what was tested, e.g.
    `windows-xbox-series-usb.md`, and commit it.
 
-Pattern tuning goes through the **Tuner** tab: **Export all** puts a new
-`_PAD_PATTERNS` on the clipboard (and in `user://haptics_pad_patterns.gd`) to
-paste over the one in `autoload/godot_4/Haptics.gd`.
+Pattern tuning goes through the **Tuner** tab: pick the table (ERM or LINEAR,
+it starts on the one the connected pad uses), then **Export all** puts new
+`_PAD_PATTERNS` and `_PAD_PATTERNS_LINEAR` on the clipboard (and in
+`user://haptics_pad_patterns.gd`) to paste over the ones in
+`autoload/godot_4/Haptics.gd`.
 
 ## Files
 

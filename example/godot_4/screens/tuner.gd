@@ -1,9 +1,11 @@
 extends ScrollContainer
 
-## Pad pattern tuner. Pick a Kind, edit its steps with the sliders, feel it,
-## then Apply (live for this run, saved to user://) and Export (GDScript for
-## _PAD_PATTERNS in autoload/godot_4/Haptics.gd, copied to the clipboard and
-## written to user://).
+## Pad pattern tuner. Pick a pattern table (ERM or LINEAR, see
+## Haptics.Actuator) and a Kind, edit its steps with the sliders, feel it, then
+## Apply (live for this run, saved to user://) and Export (GDScript for
+## _PAD_PATTERNS and _PAD_PATTERNS_LINEAR in autoload/godot_4/Haptics.gd, copied
+## to the clipboard and written to user://). The table starts as the one the
+## connected pad uses; steps always play on that pad, whatever table is picked.
 ##
 ## Driven by a pad: d-pad up / down moves between controls, left / right moves
 ## a slider, A / Cross presses. Feedback goes to the pad that pressed last.
@@ -12,11 +14,14 @@ const SAVE_PATH := "user://haptics_pad_patterns.json"
 const EXPORT_PATH := "user://haptics_pad_patterns.gd"
 
 var _kind := 0
+# The pattern table being edited: a Haptics.Actuator value.
+var _actuator := 0
 # The steps being edited: [weak, strong, ms, left, right], a rest being a step
 # with every motor at 0. Normalised to this one shape so the editor has no
 # special cases; exported back in the short forms.
 var _steps: Array = []
 var _kind_picker: OptionButton
+var _actuator_picker: OptionButton
 var _steps_box: VBoxContainer
 var _play_on_change: CheckButton
 var _status: Label
@@ -33,6 +38,16 @@ func _ready() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_status)
 
+	_actuator = Haptics.get_pad_actuator()
+	_actuator_picker = OptionButton.new()
+	for actuator_name in Haptics.Actuator.keys():
+		_actuator_picker.add_item("Table: %s" % actuator_name, Haptics.Actuator[actuator_name])
+	_actuator_picker.select(_actuator_picker.get_item_index(_actuator))
+	_actuator_picker.item_selected.connect(func(index):
+		_actuator = _actuator_picker.get_item_id(index)
+		_load_kind(_kind))
+	box.add_child(_actuator_picker)
+
 	_kind_picker = OptionButton.new()
 	for kind_name in Haptics.Kind.keys():
 		_kind_picker.add_item(kind_name.capitalize(), Haptics.Kind[kind_name])
@@ -42,11 +57,11 @@ func _ready() -> void:
 	var actions := HFlowContainer.new()
 	box.add_child(actions)
 	_button(actions, "Play", _play)
-	_button(actions, "Play default", func(): Haptics.rumble_steps(Haptics.get_pad_pattern(_kind, true)))
+	_button(actions, "Play default", func(): Haptics.rumble_steps(Haptics.get_pad_pattern(_kind, true, _actuator)))
 	_button(actions, "Add pulse", func(): _add_step([0.4, 0.2, 50, 0.0, 0.0]))
 	_button(actions, "Add rest", func(): _add_step([0.0, 0.0, 60, 0.0, 0.0]))
 	_button(actions, "Reset kind", func():
-		Haptics.reset_pad_patterns(_kind)
+		Haptics.reset_pad_patterns(_kind, _actuator)
 		_load_kind(_kind))
 	_play_on_change = CheckButton.new()
 	_play_on_change.text = "Play on change"
@@ -75,7 +90,7 @@ func _load_kind(kind: int) -> void:
 	_kind = kind
 	_kind_picker.select(_kind_picker.get_item_index(kind))
 	_steps = []
-	for step in Haptics.get_pad_pattern(kind):
+	for step in Haptics.get_pad_pattern(kind, false, _actuator):
 		_steps.append(_full_step(step))
 	_rebuild()
 
@@ -167,15 +182,19 @@ func _apply() -> void:
 	if _steps.is_empty():
 		_status.text = "A pattern needs at least one step."
 		return
-	Haptics.set_pad_pattern(_kind, _short_steps())
+	Haptics.set_pad_pattern(_kind, _short_steps(), _actuator)
 	_save()
-	_status.text = "Applied %s for this run and saved to %s." % [Haptics.Kind.keys()[_kind], ProjectSettings.globalize_path(SAVE_PATH)]
+	_status.text = "Applied %s (%s) for this run and saved to %s." % [Haptics.Kind.keys()[_kind], Haptics.Actuator.keys()[_actuator], ProjectSettings.globalize_path(SAVE_PATH)]
 
 
 func _save() -> void:
+	# {"ERM": {kind: steps}, "LINEAR": {kind: steps}}
 	var data := {}
-	for kind_name in Haptics.Kind.keys():
-		data[kind_name] = Haptics.get_pad_pattern(Haptics.Kind[kind_name])
+	for actuator_name in Haptics.Actuator.keys():
+		var table := {}
+		for kind_name in Haptics.Kind.keys():
+			table[kind_name] = Haptics.get_pad_pattern(Haptics.Kind[kind_name], false, Haptics.Actuator[actuator_name])
+		data[actuator_name] = table
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(data, "\t"))
@@ -187,6 +206,16 @@ func _load_saved() -> void:
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
 	if not data is Dictionary:
 		return
+	for key in data:
+		if Haptics.Actuator.has(key) and data[key] is Dictionary:
+			_load_table(data[key], Haptics.Actuator[key])
+		elif Haptics.Kind.has(key):
+			# A file saved before there were two tables: {kind: steps}, tuned
+			# on a spinning-motor pad.
+			_load_table({key: data[key]}, Haptics.Actuator.ERM)
+
+
+func _load_table(data: Dictionary, actuator: int) -> void:
 	for kind_name in data:
 		if not Haptics.Kind.has(kind_name) or not data[kind_name] is Array:
 			continue
@@ -199,18 +228,22 @@ func _load_saved() -> void:
 				steps.append(copy)
 			elif step is float or step is int:
 				steps.append(int(step))
-		Haptics.set_pad_pattern(Haptics.Kind[kind_name], steps)
+		Haptics.set_pad_pattern(Haptics.Kind[kind_name], steps, actuator)
 
 
-# The live patterns as the _PAD_PATTERNS constant, ready to paste over the one
-# in autoload/godot_4/Haptics.gd.
+# The live patterns as the _PAD_PATTERNS and _PAD_PATTERNS_LINEAR constants,
+# ready to paste over the ones in autoload/godot_4/Haptics.gd.
 func _export() -> void:
-	var lines := ["const _PAD_PATTERNS := {"]
-	for kind_name in Haptics.Kind.keys():
-		var steps: Array = Haptics.get_pad_pattern(Haptics.Kind[kind_name]).map(func(step): return _short_step(_full_step(step)))
-		lines.append("\tKind.%s: %s," % [kind_name, _format_steps(steps)])
-	lines.append("}")
-	var text := "\n".join(lines) + "\n"
+	var lines := []
+	for actuator_name in Haptics.Actuator.keys():
+		var actuator: int = Haptics.Actuator[actuator_name]
+		lines.append("const %s := {" % ("_PAD_PATTERNS_LINEAR" if actuator == Haptics.Actuator.LINEAR else "_PAD_PATTERNS"))
+		for kind_name in Haptics.Kind.keys():
+			var steps: Array = Haptics.get_pad_pattern(Haptics.Kind[kind_name], false, actuator).map(func(step): return _short_step(_full_step(step)))
+			lines.append("\tKind.%s: %s," % [kind_name, _format_steps(steps)])
+		lines.append("}")
+		lines.append("")
+	var text := "\n".join(lines)
 	DisplayServer.clipboard_set(text)
 	var file := FileAccess.open(EXPORT_PATH, FileAccess.WRITE)
 	if file != null:
@@ -239,9 +272,11 @@ func _update_status() -> void:
 	var total := 0
 	for step in _steps:
 		total += int(step[2])
-	_status.text = "%s: %d step(s), %d ms. Route: %s, pad: %s.\nSteps: %s" % [
-		Haptics.Kind.keys()[_kind], _steps.size(), total, ["NONE", "PAD", "BODY"][Haptics.route()],
+	_status.text = "%s (%s table): %d step(s), %d ms. Route: %s, pad: %s (uses %s).\nSteps: %s" % [
+		Haptics.Kind.keys()[_kind], Haptics.Actuator.keys()[_actuator], _steps.size(), total,
+		["NONE", "PAD", "BODY"][Haptics.route()],
 		Input.get_joy_name(Haptics.get_pad()) if Haptics.get_pad() >= 0 else "none",
+		Haptics.Actuator.keys()[Haptics.get_pad_actuator()],
 		_format_steps(_short_steps()),
 	]
 

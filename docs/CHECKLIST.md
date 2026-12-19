@@ -38,8 +38,9 @@ Windows build from section 1. USB first, then Bluetooth. Report per connection
 - [ ] Godot input unaffected with the extension loaded (`input_ok`)
 - [ ] Two identical pads map to the right devices (`two_pads`), if a second pad is available
 - [ ] Bluetooth: all of the above again
-- [ ] **Pattern tuning**: tune `_PAD_PATTERNS` in the **Tuner** tab, **Export all**, paste over the one in
-      `autoload/godot_4/Haptics.gd` (and the example's copy), commit
+- [ ] **Pattern tuning**: tune `_PAD_PATTERNS` (table ERM) in the **Tuner** tab, **Export all**, paste over the ones
+      in `autoload/godot_4/Haptics.gd` (and the example's copy, and the Godot 3 autoload), commit
+- [ ] The Tuner status line says the Xbox pad "uses ERM"
 
 ## 3. Android phone
 
@@ -90,7 +91,8 @@ experimental.
 - [ ] Lightbar and player lights after the first trigger effect (`ds_lights`)
 - [ ] HD haptics over USB: audio device found (`hd_found`, Bluetooth: none found is a pass), every Kind on the actuators
       with nothing from the speakers (`hd_kinds`), Stop / focus loss silence them (`hd_release`)
-- [ ] `set_pad_pattern()` / tuned patterns feel right on a DualSense
+- [ ] DualSense and Switch Pro report `Actuator.LINEAR` (Tuner status line "uses LINEAR"), DualShock 4 `ERM`
+- [ ] `_PAD_PATTERNS_LINEAR` tuned on a DualSense or Switch Pro (Tuner, table LINEAR); `set_pad_pattern()` feels right
 - [ ] DualShock 4 and Switch Pro: Kinds felt (section 2 checks)
 
 **macOS**

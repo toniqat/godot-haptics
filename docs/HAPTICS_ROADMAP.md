@@ -22,6 +22,7 @@ Forked from [kyoz/godot-haptics](https://github.com/kyoz/godot-haptics) at `9ee8
 | Trigger rumble | HapticsTriggers GDExtension (Windows WGI, macOS GameController) | `801316b` | gdextension/README |
 | DualSense adaptive triggers | SDL's HIDAPI PS5 driver in the extension, helpers in the autoload, `set_pad_pattern()` | `1fc125a` | gdextension/README "DualSense" |
 | Test tooling | Example **Tuner** and **Checklist** tabs, `docs/hardware-results` | `7ee834f` | [hardware-results](hardware-results/README.md) |
+| Capability groups | Two pad pattern tables by actuator type (`Actuator.ERM` default, `Actuator.LINEAR`), detected per pad; Godot 4 and 3 | 2026-12-19 | README "Capability groups", section 8 below |
 
 ## 2. Decisions (2026-12-18)
 
@@ -136,12 +137,36 @@ Design, in the HapticsTriggers extension:
 
 Experimental: no DualSense to check it.
 
-## 8. Not haptics, for reference
+## 8. Capability groups (2026-12-19)
+
+Rule: the default is the common denominator (two motor values and a duration, every pad, every platform); anything
+more is a group of pads that share a capability, never a per-model branch. Decisions from the interview:
+
+| Topic | Decision |
+|---|---|
+| `Kind` patterns | Grip motors only. No `Kind` drives trigger motors; triggers stay explicit calls |
+| Xbox trigger motors vs DualSense adaptive triggers | Kept apart: `rumble_triggers()` for the first, `set_trigger_vibration()` for the second. Not merged into one call |
+| Actuator type | Two pattern tables: ERM (default) and LINEAR (DualSense, Switch family, Steam Deck / Controller), picked per pad from USB ids, name as fallback, `pad_actuator` to override |
+
+Pads that stand out from the baseline, from a survey of vendor docs and teardowns:
+
+| Pad | Why | Group here |
+|---|---|---|
+| DualSense / DualSense Edge | Two voice-coil actuators driven as audio, adaptive triggers | LINEAR, adaptive triggers, HD haptics (USB) |
+| Switch Pro, Joy-Con, Switch 2 pads | LRAs driven by frequency + amplitude (HD Rumble); a single Joy-Con has one actuator | LINEAR, through SDL's two-channel emulation |
+| Steam Deck, Steam Controller (2026) | LRAs only (trackpads; the 2026 pad adds two in the grips), reached through Steam Input | LINEAR when seen directly; behind Steam Input the pad looks like an Xbox pad: ERM |
+| GameSir Nova HD Rumble | Voice-coil actuators | Not detected (ids unknown): ERM unless `pad_actuator` is set |
+| Third-party pads in Switch mode | Spinning motors behind a Switch Pro id | Detected as LINEAR; `pad_actuator` overrides |
+
+Not done: native HD Rumble (frequency control) for the Switch family, which SDL's rumble API does not expose. The
+LINEAR table is untuned (no such pad on hand).
+
+## 9. Not haptics, for reference
 
 Pad gyro, accelerometer, LED and touchpad are input features already in the engine (Godot 4.7: motion sensors,
 `set_joy_light`; 4.8 adds automatic calibration and the touchpad API). Nothing to add to this plugin.
 
-## 9. Order
+## 10. Order
 
 Nothing is left to implement; what remains is verification, tracked in [CHECKLIST.md](CHECKLIST.md).
 
@@ -151,6 +176,7 @@ Nothing is left to implement; what remains is verification, tracked in [CHECKLIS
 4. ~~Godot 3 desktop rumble (section 5).~~ Implemented; check on the Xbox pad in the same pass.
 5. ~~Linux trigger rumble (section 6).~~ Implemented; first Linux build in CI pending.
 6. ~~DualSense HD haptics (section 7).~~ Implemented; needs a DualSense.
+7. ~~Capability groups (section 8).~~ Implemented; headless test on 4.5 and 4.7 (the Godot 3 port was not run: no 3.x binary on this machine), the LINEAR table needs a pad to tune.
 
 ## Sources
 
